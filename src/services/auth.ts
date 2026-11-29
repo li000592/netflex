@@ -175,9 +175,12 @@ export function saveGoogleClientId(clientId: string): void {
   localStorage.setItem(GOOGLE_CLIENT_ID_KEY, clientId.trim());
 }
 
-export async function completeGoogleAccessToken(accessToken: string): Promise<AuthResult> {
+export async function completeGoogleAccessToken(accessToken: string, clientId?: string): Promise<AuthResult> {
   if (!accessToken) return { success: false, code: 'google_failed', error: 'google_failed' };
-  return postAuth('/api/auth/google', { accessToken });
+  return postAuth('/api/auth/google', {
+    accessToken,
+    clientId: clientId || getGoogleClientId(),
+  });
 }
 
 export async function completeSupabaseAccessToken(accessToken: string): Promise<AuthResult> {
@@ -227,7 +230,7 @@ export async function signInWithGoogle(lang: string = 'zh'): Promise<AuthResult>
               });
               return;
             }
-            const result = await completeGoogleAccessToken(tokenResponse.access_token);
+            const result = await completeGoogleAccessToken(tokenResponse.access_token, googleClientId);
             if (result.success && result.user) {
               resolve({ success: true, user: result.user });
             } else {

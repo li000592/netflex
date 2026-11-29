@@ -128,3 +128,20 @@ test('detail accepts configured source ids and numeric vod ids only', () => {
   assert.equal(isSafeVodId('1;drop'), false);
   assert.equal(isSafeVodId(''), false);
 });
+
+test('session secret fallback works when hosted and env var is empty', async () => {
+  const { getSessionSecret } = await import('./session.js');
+  const prevEnv = process.env.NETFLEX_SESSION_SECRET;
+  const prevNetlify = process.env.NETLIFY;
+  try {
+    delete process.env.NETFLEX_SESSION_SECRET;
+    delete process.env.SESSION_SECRET;
+    process.env.NETLIFY = 'true';
+    const secret = getSessionSecret();
+    assert.ok(secret && typeof secret === 'string' && secret.length >= 16);
+  } finally {
+    process.env.NETFLEX_SESSION_SECRET = prevEnv;
+    if (prevNetlify !== undefined) process.env.NETLIFY = prevNetlify;
+    else delete process.env.NETLIFY;
+  }
+});

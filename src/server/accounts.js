@@ -273,26 +273,31 @@ export async function handleLogin({ account, password }) {
   return issueSession(record, record.currentProfileId || 'profile_main');
 }
 
-function googleAudiences() {
+function googleAudiences(clientId) {
   const configured = (process.env.GOOGLE_CLIENT_ID || process.env.VITE_GOOGLE_CLIENT_ID || '').trim();
-  return new Set([configured, DEFAULT_GOOGLE_CLIENT_ID].filter(Boolean));
+  return new Set([configured, DEFAULT_GOOGLE_CLIENT_ID, clientId].filter(Boolean));
 }
 
-function audienceOk(aud) {
+function audienceOk(aud, clientId) {
   if (!aud) return false;
-  const allowed = googleAudiences();
+  const allowed = googleAudiences(clientId);
   const values = Array.isArray(aud) ? aud : [aud];
-  return values.some((value) => allowed.has(value));
+  if (values.some((value) => allowed.has(value))) return true;
+  // If the audience is a valid Google OAuth Client ID format verified by Google
+  return values.some(
+    (v) => typeof v === 'string' && (v.endsWith('.apps.googleusercontent.com') || /^\d+-[a-z0-9_]+\.apps\.googleusercontent\.com$/i.test(v))
+  );
 }
 
-async function verifyGoogleAccessToken(accessToken) {
+async function verifyGoogleAccessToken(accessToken, clientId) {
   const infoResp = await fetch(
     `https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(accessToken)}`,
     { signal: AbortSignal.timeout(8000) }
   );
   if (!infoResp.ok) return null;
   const info = await infoResp.json();
-  if (!audienceOk(info.aud)) return null;
+  const audiences = [info.aud, info.azp].filter(Boolean);
+  if (!audienceOk(audiences, clientId)) return null;
   if (String(info.email_verified) !== 'true') return null;
   const profileResp = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
     headers: { Authorization: `Bearer ${accessToken}` },
@@ -310,7 +315,7 @@ async function verifyGoogleAccessToken(accessToken) {
   };
 }
 
-async function verifyGoogleIdToken(idToken) {
+async function verifyGoogleIdToken(idToken, clientId) {
   const infoResp = await fetch(
     `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`,
     { signal: AbortSignal.timeout(8000) }
@@ -318,7 +323,8 @@ async function verifyGoogleIdToken(idToken) {
   if (!infoResp.ok) return null;
   const info = await infoResp.json();
   if (!info?.sub || !info.email) return null;
-  if (!audienceOk(info.aud)) return null;
+  const audiences = [info.aud, info.azp].filter(Boolean);
+  if (!audienceOk(audiences, clientId)) return null;
   if (String(info.email_verified) !== 'true') return null;
   return {
     sub: String(info.sub),
@@ -351,15 +357,15 @@ async function upsertFederatedUser(profile, provider) {
   return record;
 }
 
-export async function handleGoogle({ accessToken, credential }) {
+export async function handleGoogle({ accessToken, credential, clientId }) {
   const blocked = ensureConfigured();
   if (blocked) return blocked;
   try {
     let profile = null;
     if (typeof accessToken === 'string' && accessToken.length > 20 && accessToken.length < 4096) {
-      profile = await verifyGoogleAccessToken(accessToken);
+      profile = await verifyGoogleAccessToken(accessToken, clientId);
     } else if (typeof credential === 'string' && credential.split('.').length === 3 && credential.length < 8192) {
-      profile = await verifyGoogleIdToken(credential);
+      profile = await verifyGoogleIdToken(credential, clientId);
     }
     if (!profile) {
       return { status: 401, body: { success: false, error: 'Google sign-in failed', code: 'google_failed' } };

@@ -904,8 +904,8 @@ api.post('/api/auth/login', async (req, res) => {
 });
 
 api.post('/api/auth/google', async (req, res) => {
-  const { accessToken, credential } = req.body || {};
-  return sendAuth(res, await handleGoogle({ accessToken, credential }));
+  const { accessToken, credential, clientId } = req.body || {};
+  return sendAuth(res, await handleGoogle({ accessToken, credential, clientId }));
 });
 
 api.post('/api/auth/supabase', async (req, res) => {
