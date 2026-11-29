@@ -72,6 +72,7 @@ export interface WatchHistoryItem {
   currentTime: number;
   duration: number;
   updatedAt: number;
+  deletedAt?: number;
 }
 
 export interface WatchlistItem {
@@ -81,6 +82,8 @@ export interface WatchlistItem {
   rate?: string;
   remarks?: string;
   addedAt: number;
+  updatedAt?: number;
+  deletedAt?: number;
   sourceUrl?: string;
   vod_id?: string | number;
   category?: string;

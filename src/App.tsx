@@ -1,17 +1,9 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo, lazy, Suspense } from 'react';
 import { Loader2 } from 'lucide-react';
 import { NavTab, MediaItem, Episode, User, UserProfile } from './types';
 import { Navbar } from './components/Navbar';
 import { HeroBanner } from './components/HeroBanner';
 import { MovieRow } from './components/MovieRow';
-import { DetailModal } from './components/DetailModal';
-import { PlayerModal } from './components/PlayerModal';
-import { SearchPage } from './components/SearchPage';
-import { MyListPage } from './components/MyListPage';
-import { HuakaiPage } from './components/HuakaiPage';
-import { NetflixPage } from './components/NetflixPage';
-import { AnimePage } from './components/AnimePage';
-import { InfiniteCatalogView } from './components/InfiniteCatalogView';
 import { AuthModal } from './components/AuthModal';
 import { ProfileModal } from './components/ProfileModal';
 import { SettingsModal } from './components/SettingsModal';
@@ -38,10 +30,27 @@ import {
   getCurrentProfile,
   logout,
   switchProfile,
-  convertSupabaseUser,
-  fetchGoogleUserInfo,
+  completeGoogleAccessToken,
+  completeSupabaseAccessToken,
 } from './services/auth';
 import { getSupabase } from './services/supabase';
+
+const SearchPage = lazy(() => import('./components/SearchPage').then((m) => ({ default: m.SearchPage })));
+const MyListPage = lazy(() => import('./components/MyListPage').then((m) => ({ default: m.MyListPage })));
+const HuakaiPage = lazy(() => import('./components/HuakaiPage').then((m) => ({ default: m.HuakaiPage })));
+const NetflixPage = lazy(() => import('./components/NetflixPage').then((m) => ({ default: m.NetflixPage })));
+const AnimePage = lazy(() => import('./components/AnimePage').then((m) => ({ default: m.AnimePage })));
+const InfiniteCatalogView = lazy(() =>
+  import('./components/InfiniteCatalogView').then((m) => ({ default: m.InfiniteCatalogView }))
+);
+const DetailModal = lazy(() => import('./components/DetailModal').then((m) => ({ default: m.DetailModal })));
+const PlayerModal = lazy(() => import('./components/PlayerModal').then((m) => ({ default: m.PlayerModal })));
+
+const PageFallback = () => (
+  <div className="py-24 flex justify-center">
+    <Loader2 className="w-8 h-8 animate-spin text-white" />
+  </div>
+);
 
 interface ExtraRowDef {
   id: string;
@@ -196,36 +205,42 @@ export const App: React.FC = () => {
     setWatchlistIds(new Set(list.map((w) => w.id)));
   };
 
-  // Automatic real-time cross-device sync on tab change, focus, visibility, and 15s background interval
+  // One sync loop for the signed-in profile. Paused while the tab is hidden.
   useEffect(() => {
     reloadWatchlist();
-    if (currentUser) {
-      const doSync = () => {
-        syncCloudData().then(() => reloadWatchlist());
-      };
+    if (!currentUser || currentUser.id === 'user_guest_demo') return;
 
-      // 1. Initial sync on mount or tab change
-      doSync();
+    let last = 0;
+    const doSync = () => {
+      if (document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (now - last < 20000) return;
+      last = now;
+      syncCloudData().then(() => reloadWatchlist());
+    };
 
-      // 2. Sync immediately when user switches back to browser tab or unlocks phone
-      const handleVisibility = () => {
-        if (document.visibilityState === 'visible') {
-          doSync();
-        }
-      };
-      window.addEventListener('visibilitychange', handleVisibility);
-      window.addEventListener('focus', doSync);
+    doSync();
+    const interval = window.setInterval(doSync, 120000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') doSync();
+    };
+    document.addEventListener('visibilitychange', onVisible);
 
-      // 3. Periodic background sync every 15 seconds
-      const interval = setInterval(doSync, 15000);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [currentUser, currentProfile]);
 
-      return () => {
-        window.removeEventListener('visibilitychange', handleVisibility);
-        window.removeEventListener('focus', doSync);
-        clearInterval(interval);
-      };
-    }
-  }, [currentUser, currentProfile, currentTab]);
+  useEffect(() => {
+    const onExpired = () => {
+      logout();
+      setCurrentUser(null);
+      setCurrentProfile(null);
+    };
+    window.addEventListener('netflex-auth-expired', onExpired);
+    return () => window.removeEventListener('netflex-auth-expired', onExpired);
+  }, []);
 
   const handleToggleFavorite = (movie: MediaItem) => {
     if (!currentUser) {
@@ -276,9 +291,9 @@ export const App: React.FC = () => {
       const token = params.get('access_token');
       if (token) {
         window.history.replaceState(null, '', window.location.pathname + window.location.search);
-        fetchGoogleUserInfo(token).then((user) => {
-          if (user) {
-            handleAuthSuccess(user);
+        completeGoogleAccessToken(token).then((result) => {
+          if (result.success && result.user) {
+            handleAuthSuccess(result.user);
           }
         });
       }
@@ -289,19 +304,24 @@ export const App: React.FC = () => {
     const supabase = getSupabase();
     if (!supabase) return;
 
+    const seen = new Set<string>();
+    const adopt = (accessToken?: string | null) => {
+      if (!accessToken || seen.has(accessToken)) return;
+      seen.add(accessToken);
+      completeSupabaseAccessToken(accessToken).then((result) => {
+        if (result.success && result.user) handleAuthSuccess(result.user);
+      });
+    };
+
     supabase.auth.getSession().then(({ data: { session } }) => {
-      if (session?.user) {
-        const user = convertSupabaseUser(session.user);
-        handleAuthSuccess(user);
-      }
+      adopt(session?.access_token);
     });
 
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event, session) => {
-      if (session?.user && (event === 'SIGNED_IN' || event === 'USER_UPDATED')) {
-        const user = convertSupabaseUser(session.user);
-        handleAuthSuccess(user);
+      if (session?.access_token && (event === 'SIGNED_IN' || event === 'INITIAL_SESSION' || event === 'TOKEN_REFRESHED')) {
+        adopt(session.access_token);
       }
     });
 
@@ -587,6 +607,7 @@ export const App: React.FC = () => {
 
       {/* Main Content Area */}
       <main className="flex-1">
+        <Suspense fallback={<PageFallback />}>
         {currentTab === 'search' || searchQuery.trim() ? (
           /* Search Results View */
           <SearchPage
@@ -809,9 +830,12 @@ export const App: React.FC = () => {
           </>
           )
         )}
+        </Suspense>
       </main>
 
       {/* Detail Dialog Modal */}
+      {isDetailOpen && (
+      <Suspense fallback={null}>
       <DetailModal
         movie={detailMovie}
         isOpen={isDetailOpen}
@@ -822,8 +846,12 @@ export const App: React.FC = () => {
         huakaiEnabled={huakaiEnabled}
         onSelectMovie={handleOpenDetail}
       />
+      </Suspense>
+      )}
 
       {/* Cinema Player Modal */}
+      {isPlayerOpen && (
+      <Suspense fallback={null}>
       <PlayerModal
         movie={playerMovie}
         episode={playerEpisode}
@@ -833,6 +861,8 @@ export const App: React.FC = () => {
           reloadWatchlist();
         }}
       />
+      </Suspense>
+      )}
 
       {/* Netflix Auth Modal (Sign In / Sign Up) */}
       <AuthModal

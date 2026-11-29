@@ -42,18 +42,18 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
       const supabase = getSupabase();
       if (!supabase) throw new Error('Invalid Supabase configuration');
 
-      // Test query
-      const { error } = await supabase.from('netflex_watchlist').select('id').limit(1);
-      if (error && error.code !== 'PGRST116') {
-        throw new Error(error.message);
+      // Confirm the project responds. Do not read user tables with the anon key.
+      const { error } = await supabase.auth.getSession();
+      if (error) {
+        throw new Error('unreachable');
       }
 
-      setStatusMessage({ type: 'success', text: '🟢 连接成功！已接入 Supabase 云端数据库' });
+      setStatusMessage({ type: 'success', text: '🟢 项目可访问。观看数据只通过服务器会话同步，浏览器 anon key 不能读写片单或密码。' });
       onConfigChanged();
     } catch (err: any) {
       setStatusMessage({
         type: 'error',
-        text: `连接失败: ${err.message || '请检查 URL、Key 以及是否在 SQL Editor 运行了建表语句'}`,
+        text: '连接失败。请检查 URL 和 anon key。观看记录不再通过浏览器直接访问数据表。',
       });
     } finally {
       setTesting(false);
@@ -93,7 +93,7 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
               </span>
             </h2>
             <p className="text-xs text-gray-400 mt-0.5">
-              多设备跨端实时同步账号、追剧进度与个人片单
+              浏览器里的 anon key 只用于 Supabase Auth。片单和进度由服务器会话同步，anon key 不能读取密码。
             </p>
           </div>
         </div>

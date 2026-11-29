@@ -102,6 +102,49 @@ npm start
 
 ---
 
+## 部署前的安全配置
+
+浏览器不再用 anon key 读取 `netflex_accounts`，也不再直接改观看数据。登录成功后服务器签发会话令牌。`/api/user/sync` 不信任请求里的用户 id，只认令牌。密码使用 scrypt 保存。已经存在的明文密码会在该账号下一次登录成功时改写。
+
+### Netlify 环境变量
+
+在 **Site configuration → Environment variables** 里设置。服务角色密钥和会话密钥不要加 `VITE_` 前缀，否则会打进浏览器包。
+
+| 名称 | 是否必须 | 作用 |
+| :--- | :--- | :--- |
+| `NETFLEX_SESSION_SECRET` | 生产环境必须 | 至少 16 位的随机字符串，用来签名会话。可以用 `openssl rand -hex 32` 生成。 |
+| `SUPABASE_URL` | 只用 Supabase Auth，或有账号只存在于 `netflex_accounts` 时需要 | 项目 URL，形如 `https://<ref>.supabase.co`。 |
+| `SUPABASE_ANON_KEY` | 同上 | anon key。服务器只用它配合用户自己的令牌去调用 `/auth/v1/user`。 |
+| `SUPABASE_SERVICE_ROLE_KEY` | 要接管旧密码账号时需要 | 仅服务器。用来校验并重写 `netflex_accounts` 里的旧密码。 |
+| `GOOGLE_CLIENT_ID` | 否 | 需与站点使用的 Google OAuth 客户端一致。不填则沿用应用里已有的客户端 id。 |
+
+`VITE_SUPABASE_URL`、`VITE_SUPABASE_ANON_KEY`、`VITE_GOOGLE_CLIENT_ID` 仍可由浏览器读取，用于 Supabase Auth 和 Google 按钮。它们是公开值。不要把 service role 放进任何 `VITE_` 变量。
+
+本地执行 `npm run dev` 时，如果没有 `NETFLEX_SESSION_SECRET`，会在 `.data/session_secret` 生成一把密钥。Netlify 上未设置该变量时，登录会被拒绝。
+
+### Supabase SQL
+
+1. 先部署这一版，并按上面的说明配好环境变量（如果有账号只存在于 Supabase）。
+2. 在 Supabase SQL Editor 中执行 [`supabase/migrations/001_lock_down_rls.sql`](supabase/migrations/001_lock_down_rls.sql)。全新项目改为执行 [`supabase_schema.sql`](supabase_schema.sql)。
+3. 请现有密码用户登录一次，以便把明文哈希升级为 scrypt。
+4. 可选：执行 [`supabase/migrations/002_scrub_legacy_passwords.sql`](supabase/migrations/002_scrub_legacy_passwords.sql)，把仍然是明文的 `password_hash` 改成 `revoked`。
+
+### 对现有账号的影响
+
+- **存在于服务器 / Netlify Blobs 的账号**可以继续登录。下一次登录成功后，库存的明文密码会换成 scrypt。在那之前明文仍留在 Blob 里，但 anon key 已经读不到。
+- **只存在于 `netflex_accounts` 的账号**：配置了 `SUPABASE_SERVICE_ROLE_KEY` 时，执行第 2 步之后仍可登录。没有这把密钥时，需要重新注册。如果在他们登录之前执行脚本 002，唯一的一份密码会被清掉。
+- **升级前留在浏览器里的会话**没有服务器令牌，会被视为未登录。该设备上按用户 id 保存的片单和进度，会在重新登录后合并回来。
+- **旧的本地密码表**（`netflex_registered_users`）会在页面加载时删除。客户端不再保存密码哈希。离线的用户名密码账号不再可用。访客演示按钮仍然可用，数据只留在本机。
+- **新密码**至少 8 位。
+- **Google 登录**会先由服务器向 Google 核对，再签发会话。浏览器里自行解码的 ID Token 不算登录凭证。
+- **Supabase Auth** 会话会由服务器向项目的 `/auth/v1/user` 核对。这条路径新建的用户 id 是 `auth.uid()`，与 RLS 策略一致。旧的 `user_*` / `google_*` id 对不上，anon key 也读不到那些行。
+
+### 尚未完成
+
+把每个旧账号迁进 `auth.users`，让片单行从头到尾都属于 `auth.uid()`，留到后续改动。现有账号的同步走应用服务器（Netlify Blobs，强一致读），不再由浏览器直接查表。删除墓碑保留 90 天，避免另一台很久没打开的设备把已删除的条目标回来。有一个内置片源（`dytt`）仍是 `http`，播放器只能通过片源 id 访问它，不能由客户端指定任意 URL。
+
+---
+
 ## 📜 开源协议
 
 MIT License

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import Hls from 'hls.js';
+import type Hls from 'hls.js';
 import {
   Play,
   Pause,
@@ -440,80 +440,113 @@ export const PlayerModal: React.FC<PlayerModalProps> = ({
     const isMp4 = playUrl.includes('.mp4');
     const isBlob = playUrl.startsWith('blob:');
 
-    // For offline blob streams or Apple Safari native HLS or MP4:
-    if (isBlob || (isAppleSafari && canPlayAppleHls && isM3u8) || isMp4 || (!Hls.isSupported() && canPlayAppleHls && isM3u8)) {
+    let cancelled = false;
+    let detachCanPlay: (() => void) | null = null;
+    const bindCanPlay = (onCanPlay: () => void) => {
+      video.addEventListener('canplay', onCanPlay);
+      detachCanPlay = () => video.removeEventListener('canplay', onCanPlay);
+    };
+    const playNative = (autoPlay: boolean) => {
       video.src = playUrl;
       const onCanPlay = () => {
         applyResumeSeek();
-        video.play().catch((err) => {
-          console.warn('Native play() error caught:', err);
-          setIsPlaying(false);
-        });
-        video.removeEventListener('canplay', onCanPlay);
+        detachCanPlay?.();
+        detachCanPlay = null;
+        if (autoPlay) {
+          video.play().catch((err) => {
+            console.warn('Native play() error caught:', err);
+            setIsPlaying(false);
+          });
+        }
       };
-      video.addEventListener('canplay', onCanPlay);
-    } else if (Hls.isSupported() && isM3u8) {
-      const hls = new Hls({
-        enableWorker: true,
-        lowLatencyMode: true,
-        backBufferLength: 90,
-        startPosition: targetStart > 5 ? targetStart : -1,
-      });
-      hlsRef.current = hls;
-
-      hls.loadSource(playUrl);
-      hls.attachMedia(video);
-
-      hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        applyResumeSeek();
+      bindCanPlay(onCanPlay);
+      if (!autoPlay) {
         video.play().catch((err) => {
-          console.warn('HLS play() error caught:', err);
+          console.warn('Fallback play() error caught:', err);
           setIsPlaying(false);
         });
-      });
+      }
+    };
 
-      let recoveryAttempted = false;
-      hls.on(Hls.Events.ERROR, (_event, data) => {
-        console.warn('HLS Error:', data);
-        if (data.fatal) {
-          switch (data.type) {
-            case Hls.ErrorTypes.NETWORK_ERROR:
-              if (!recoveryAttempted) {
-                recoveryAttempted = true;
-                hls.startLoad();
-              } else {
+    const startPlayback = async () => {
+      const useNativeSafari = isAppleSafari && canPlayAppleHls && isM3u8;
+      if (isBlob || useNativeSafari || isMp4) {
+        playNative(true);
+        return;
+      }
+      if (isM3u8) {
+        const { default: HlsLib } = await import('hls.js');
+        if (cancelled) return;
+        if (HlsLib.isSupported()) {
+          const hls = new HlsLib({
+            enableWorker: true,
+            lowLatencyMode: false,
+            backBufferLength: 90,
+            startPosition: targetStart > 5 ? targetStart : -1,
+          });
+          hlsRef.current = hls;
+          hls.loadSource(playUrl);
+          hls.attachMedia(video);
+          hls.on(HlsLib.Events.MANIFEST_PARSED, () => {
+            if (cancelled) return;
+            applyResumeSeek();
+            video.play().catch((err) => {
+              console.warn('HLS play() error caught:', err);
+              setIsPlaying(false);
+            });
+          });
+          let networkRetries = 0;
+          let mediaRetries = 0;
+          hls.on(HlsLib.Events.ERROR, (_event, data) => {
+            if (!data.fatal || cancelled) return;
+            console.warn('HLS Error:', data.type, data.details);
+            switch (data.type) {
+              case HlsLib.ErrorTypes.NETWORK_ERROR:
+                if (networkRetries < 1) {
+                  networkRetries += 1;
+                  hls.startLoad();
+                } else {
+                  setIsLoading(false);
+                  setHasError(true);
+                  setErrorMessage(t('playbackErrorMsg'));
+                  hls.destroy();
+                }
+                break;
+              case HlsLib.ErrorTypes.MEDIA_ERROR:
+                if (mediaRetries < 2) {
+                  mediaRetries += 1;
+                  hls.recoverMediaError();
+                } else {
+                  setIsLoading(false);
+                  setHasError(true);
+                  setErrorMessage(t('playbackErrorMsg'));
+                  hls.destroy();
+                }
+                break;
+              default:
                 setIsLoading(false);
                 setHasError(true);
                 setErrorMessage(t('playbackErrorMsg'));
                 hls.destroy();
-              }
-              break;
-            case Hls.ErrorTypes.MEDIA_ERROR:
-              hls.recoverMediaError();
-              break;
-            default:
-              setIsLoading(false);
-              setHasError(true);
-              setErrorMessage(t('playbackErrorMsg'));
-              hls.destroy();
-              break;
-          }
+                break;
+            }
+          });
+          return;
         }
-      });
-    } else {
-      video.src = playUrl;
-      const onCanPlay = () => {
-        applyResumeSeek();
-        video.removeEventListener('canplay', onCanPlay);
-      };
-      video.addEventListener('canplay', onCanPlay);
-      video.play().catch((err) => {
-        console.warn('Fallback play() error caught:', err);
-        setIsPlaying(false);
-      });
-    }
+        if (canPlayAppleHls) {
+          playNative(true);
+          return;
+        }
+      }
+      playNative(false);
+    };
+
+    void startPlayback();
 
     return () => {
+      cancelled = true;
+      detachCanPlay?.();
+      detachCanPlay = null;
       if (hlsRef.current) {
         hlsRef.current.destroy();
         hlsRef.current = null;
@@ -529,7 +562,7 @@ export const PlayerModal: React.FC<PlayerModalProps> = ({
   epRef.current = activeEp;
 
   // Solid, reliable progress save function
-  const saveProgress = useCallback((explicitTime?: number, explicitDur?: number) => {
+  const saveProgress = useCallback((explicitTime?: number, explicitDur?: number, flush?: boolean) => {
     const currentMovie = movieRef.current;
     const currentEp = epRef.current;
     if (!currentMovie || !currentEp) return;
@@ -563,13 +596,13 @@ export const PlayerModal: React.FC<PlayerModalProps> = ({
       currentTime: Math.floor(cur),
       duration: Math.floor(dur),
       updatedAt: Date.now(),
-    });
+    }, { flush: Boolean(flush) });
     lastSavedRef.current = Date.now();
   }, []);
 
   // Save progress when user closes or exits
   const handleClose = () => {
-    saveProgress();
+    saveProgress(undefined, undefined, true);
     onClose();
   };
 
@@ -582,16 +615,16 @@ export const PlayerModal: React.FC<PlayerModalProps> = ({
 
     const interval = setInterval(() => {
       saveProgress();
-    }, 4000);
+    }, 15000);
 
     // Guaranteed save on browser tab close, refresh, tab switch, or app minimize (iOS/iPad/Desktop)
     const handleTabExit = () => {
-      saveProgress();
+      saveProgress(undefined, undefined, true);
     };
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
-        saveProgress();
+        saveProgress(undefined, undefined, true);
       }
     };
 
@@ -604,7 +637,7 @@ export const PlayerModal: React.FC<PlayerModalProps> = ({
       window.removeEventListener('beforeunload', handleTabExit);
       window.removeEventListener('pagehide', handleTabExit);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
-      saveProgress();
+      saveProgress(undefined, undefined, true);
     };
   }, [isOpen, activeEp, movie, saveProgress]);
 

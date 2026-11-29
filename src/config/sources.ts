@@ -6,6 +6,28 @@ export interface VideoSource {
   priority: number;
 }
 
+/** Map a source id or a known source URL to a configured source id. Unknown URLs return null. */
+export function resolveSourceId(sourceIdOrUrl?: string | null): string | null {
+  if (!sourceIdOrUrl) return null;
+  const raw = String(sourceIdOrUrl).trim();
+  if (!raw) return null;
+  const byId = VIDEO_SOURCES.find((source) => source.id === raw);
+  if (byId) return byId.id;
+  try {
+    const given = new URL(raw);
+    const byUrl = VIDEO_SOURCES.find((source) => {
+      const known = new URL(source.url);
+      return (
+        known.hostname.toLowerCase() === given.hostname.toLowerCase() &&
+        known.pathname === given.pathname
+      );
+    });
+    return byUrl?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export const VIDEO_SOURCES: VideoSource[] = [
   // 🌸 动漫专线
   { id: 'girigiri', name: 'GiriGiri (4K新番)', url: 'https://m3u8.girigirilove.com/api.php/provide/vod', category: 'anime', priority: 1 },

@@ -1,7 +1,10 @@
 import { VIDEO_SOURCES } from '../../src/config/sources.js';
 import { NETFLIX_ARTWORK } from '../../src/config/netflixArtwork.js';
 import { getDanmakuComments, addDanmakuComment } from '../../src/server/danmaku.js';
-import { getCloudItem, setCloudItem } from '../../src/server/cloudStore.js';
+import { handleGoogle, handleLogin, handleProfile, handleRegister, handleSupabase, handleSync } from '../../src/server/accounts.js';
+import { fetchDetail } from '../../src/server/detailSource.js';
+import { proxyImage } from '../../src/server/imageProxy.js';
+import { readBearer } from '../../src/server/session.js';
 
 // Serverless in-memory cache
 const cache = new Map();
@@ -128,7 +131,7 @@ export async function handler(event) {
 
   const headers = {
     'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     'Content-Type': 'application/json',
   };
@@ -810,51 +813,24 @@ export async function handler(event) {
       };
     }
 
-    // 5. Video Details & Episode Parser (with 30 min cache)
+    // 5. Video Details — source id is resolved server-side
     if (path === '/detail') {
-      const sourceUrl = params.sourceUrl;
-      const id = params.id;
-      if (!sourceUrl || !id) {
-        return { statusCode: 400, headers, body: JSON.stringify({ error: 'sourceUrl and id required' }) };
-      }
-
-      const cacheKey = `detail_${sourceUrl}_${id}`;
-      const cached = getCache(cacheKey, 1800000);
-      if (cached) {
-        return { statusCode: 200, headers, body: JSON.stringify(cached) };
-      }
-
-      const detailUrl = `${sourceUrl}?ac=detail&ids=${id}`;
-      const resp = await fetch(detailUrl, {
-        headers: { 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)' },
+      const result = await fetchDetail({
+        sourceId: params.sourceId,
+        id: params.id,
+        parseItem: (item) => ({
+          title: item.vod_name,
+          pic: item.vod_pic,
+          actor: item.vod_actor || '',
+          director: item.vod_director || '',
+          year: item.vod_year || '',
+          area: item.vod_area || '',
+          remarks: item.vod_remarks || '',
+          content: item.vod_content || '',
+          groups: parseVodPlayUrl(item.vod_play_url, item.vod_play_from),
+        }),
       });
-      if (!resp.ok) throw new Error(`Source returned ${resp.status}`);
-      const json = await resp.json();
-      const item = (json.list && json.list[0]) || null;
-      if (!item) {
-        return { statusCode: 404, headers, body: JSON.stringify({ error: 'Not found' }) };
-      }
-
-      const playListGroups = parseVodPlayUrl(item.vod_play_url, item.vod_play_from);
-
-      const detailData = {
-        title: item.vod_name,
-        pic: item.vod_pic,
-        actor: item.vod_actor || '',
-        director: item.vod_director || '',
-        year: item.vod_year || '',
-        area: item.vod_area || '',
-        remarks: item.vod_remarks || '',
-        content: item.vod_content || '',
-        groups: playListGroups,
-      };
-
-      setCache(cacheKey, detailData);
-      return {
-        statusCode: 200,
-        headers,
-        body: JSON.stringify(detailData),
-      };
+      return { statusCode: result.status, headers, body: JSON.stringify(result.body) };
     }
 
     // Danmaku comments endpoint
@@ -863,7 +839,9 @@ export async function handler(event) {
         let bodyObj = {};
         try {
           bodyObj = JSON.parse(event.body || '{}');
-        } catch {}
+        } catch {
+          bodyObj = {};
+        }
         const { title, episode, text, time, color, mode, size } = bodyObj;
         if (!title || !text) {
           return { statusCode: 400, headers, body: JSON.stringify({ error: 'Title and text required' }) };
@@ -887,193 +865,89 @@ export async function handler(event) {
           headers,
           body: JSON.stringify({ success: true, count: list.length, data: list }),
         };
-      } catch (err) {
+      } catch {
         return {
           statusCode: 500,
           headers,
-          body: JSON.stringify({ success: false, error: err.message, data: [] }),
+          body: JSON.stringify({ success: false, error: 'Failed to fetch comments', data: [] }),
         };
       }
     }
 
-    // 6. Anti-hotlinking Image Proxy (specifically handles Douban & TencentEdgeOne CDN)
+    // 6. Image proxy. HTTPS + hostname allowlist, image types only, size cap, nosniff.
     if (path === '/proxy/image') {
-      let url = params.url;
-      if (!url) return { statusCode: 400, headers, body: 'URL required' };
-
-      // Automatically upgrade Douban low-res thumbnails to crystal-clear HD
-      if (typeof url === 'string' && url.includes('doubanio.com')) {
-        url = url
-          .replace('/s_ratio_poster/', '/l_ratio_poster/')
-          .replace('/m_ratio_poster/', '/l_ratio_poster/')
-          .replace('/photo/s/', '/photo/l/')
-          .replace('/photo/m/', '/photo/l/');
+      const result = await proxyImage(params.url);
+      if (result.body) {
+        return {
+          statusCode: result.status,
+          headers: {
+            'Access-Control-Allow-Origin': '*',
+            'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+            'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+            ...(result.headers || {}),
+          },
+          isBase64Encoded: true,
+          body: Buffer.from(result.body).toString('base64'),
+        };
       }
-
-      const isDouban = url.includes('doubanio.com') || url.includes('douban.com');
-      const referer = isDouban ? 'https://movie.douban.com/' : '';
-
-      const imgResp = await fetch(url, {
-        headers: {
-          Referer: referer,
-          'User-Agent':
-            'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36',
-          Accept: 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
-        },
-      });
-      if (!imgResp.ok) return { statusCode: imgResp.status, headers, body: 'Image fetch failed' };
-      const contentType = imgResp.headers.get('content-type') || 'image/jpeg';
-      const arrayBuffer = await imgResp.arrayBuffer();
-      const base64 = Buffer.from(arrayBuffer).toString('base64');
-
-      return {
-        statusCode: 200,
-        headers: {
-          'Content-Type': contentType,
-          'Cache-Control': 'public, max-age=86400',
-        },
-        isBase64Encoded: true,
-        body: base64,
-      };
+      return { statusCode: result.status, headers, body: JSON.stringify(result.json || { error: 'Failed to fetch image' }) };
     }
 
-    // 7. Cloud Auth: Register
-    if (path === '/auth/register') {
+    const token = readBearer(event.headers);
+    const json = (result) => ({ statusCode: result.status, headers, body: JSON.stringify(result.body) });
+
+    if (path === '/auth/register' && event.httpMethod === 'POST') {
       let bodyObj = {};
-      try { bodyObj = JSON.parse(event.body || '{}'); } catch {}
-      const { email, username, password, profiles, currentProfileId } = bodyObj;
-      const cleanEmail = (email || '').trim().toLowerCase();
-      if (!cleanEmail || !password) {
-        return { statusCode: 400, headers, body: JSON.stringify({ success: false, error: 'Email and password required' }) };
-      }
-      const existing = await getCloudItem('netflex_users', cleanEmail);
-      if (existing) {
-        return { statusCode: 400, headers, body: JSON.stringify({ success: false, error: 'This email is already registered' }) };
-      }
-      const user = {
-        id: `user_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-        email: cleanEmail,
-        username: username || cleanEmail.split('@')[0],
-        passwordHash: password,
-        profiles: profiles || [
-          { id: 'profile_main', name: username || 'User', avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&h=150&fit=crop&crop=faces' },
-          { id: 'profile_kids', name: 'Kids', avatar: 'https://images.unsplash.com/photo-1543610892-0b1f7e6d8ac1?w=150&h=150&fit=crop&crop=faces', isKids: true }
-        ],
-        currentProfileId: currentProfileId || 'profile_main',
-        createdAt: Date.now()
-      };
-      await setCloudItem('netflex_users', cleanEmail, user);
-      const safeUser = { ...user };
-      delete safeUser.passwordHash;
-      return { statusCode: 200, headers, body: JSON.stringify({ success: true, user: safeUser }) };
+      try { bodyObj = JSON.parse(event.body || '{}'); } catch { bodyObj = {}; }
+      return json(await handleRegister(bodyObj));
     }
 
-    // 8. Cloud Auth: Login
-    if (path === '/auth/login') {
+    if (path === '/auth/login' && event.httpMethod === 'POST') {
       let bodyObj = {};
-      try { bodyObj = JSON.parse(event.body || '{}'); } catch {}
-      const { account, password } = bodyObj;
-      const cleanAccount = (account || '').trim().toLowerCase();
-      if (!cleanAccount || !password) {
-        return { statusCode: 400, headers, body: JSON.stringify({ success: false, error: 'Account and password required' }) };
-      }
-      const record = await getCloudItem('netflex_users', cleanAccount);
-      if (!record) {
-        return { statusCode: 404, headers, body: JSON.stringify({ success: false, error: 'Account not found. Please register first.' }) };
-      }
-      if (record.passwordHash !== password) {
-        return { statusCode: 401, headers, body: JSON.stringify({ success: false, error: 'Password incorrect' }) };
-      }
-      const safeUser = { ...record };
-      delete safeUser.passwordHash;
-
-      // Fetch user's cloud watchlist and watch history (try email key first, then userId fallback)
-      const profileId = safeUser.currentProfileId || 'profile_main';
-      let cloudData = await getCloudItem('netflex_data', `email:${safeUser.email}_${profileId}`);
-      if (!cloudData) {
-        cloudData = await getCloudItem('netflex_data', `${safeUser.id}_${profileId}`);
-      }
-      cloudData = cloudData || { watchlist: [], history: [] };
-
-      return {
-        statusCode: 200,
-        headers,
-        body: JSON.stringify({
-          success: true,
-          user: safeUser,
-          watchlist: cloudData.watchlist || [],
-          history: cloudData.history || []
-        })
-      };
+      try { bodyObj = JSON.parse(event.body || '{}'); } catch { bodyObj = {}; }
+      return json(await handleLogin(bodyObj));
     }
 
-    // 9. Cloud User Sync (Watchlist & Watch History)
+    if (path === '/auth/google' && event.httpMethod === 'POST') {
+      let bodyObj = {};
+      try { bodyObj = JSON.parse(event.body || '{}'); } catch { bodyObj = {}; }
+      return json(await handleGoogle(bodyObj));
+    }
+
+    if (path === '/auth/supabase' && event.httpMethod === 'POST') {
+      let bodyObj = {};
+      try { bodyObj = JSON.parse(event.body || '{}'); } catch { bodyObj = {}; }
+      return json(await handleSupabase(bodyObj));
+    }
+
+    if (path === '/auth/profile' && event.httpMethod === 'POST') {
+      let bodyObj = {};
+      try { bodyObj = JSON.parse(event.body || '{}'); } catch { bodyObj = {}; }
+      return json(await handleProfile({ token, profileId: bodyObj.profileId }));
+    }
+
     if (path === '/user/sync') {
       if (event.httpMethod === 'POST') {
         let bodyObj = {};
-        try { bodyObj = JSON.parse(event.body || '{}'); } catch {}
-        const { userId, email, profileId, watchlist, history } = bodyObj;
-        if (!userId && !email) {
-          return { statusCode: 400, headers, body: JSON.stringify({ success: false, error: 'userId or email required' }) };
-        }
-        const cleanEmail = (email || '').trim().toLowerCase();
-        const pId = profileId || 'profile_main';
-        const primaryKey = cleanEmail ? `email:${cleanEmail}_${pId}` : `${userId}_${pId}`;
-
-        // Get current data
-        let current = await getCloudItem('netflex_data', primaryKey);
-        if (!current && userId) {
-          current = await getCloudItem('netflex_data', `${userId}_${pId}`);
-        }
-        current = current || { watchlist: [], history: [] };
-
-        const updated = {
-          watchlist: Array.isArray(watchlist) ? watchlist : (current.watchlist || []),
-          history: Array.isArray(history) ? history : (current.history || []),
-          updatedAt: Date.now()
-        };
-
-        // Save under both primaryKey and userId key for 100% cross-device compatibility
-        await setCloudItem('netflex_data', primaryKey, updated);
-        if (userId && primaryKey !== `${userId}_${pId}`) {
-          await setCloudItem('netflex_data', `${userId}_${pId}`, updated);
-        }
-
-        return { statusCode: 200, headers, body: JSON.stringify({ success: true, ...updated }) };
+        try { bodyObj = JSON.parse(event.body || '{}'); } catch { bodyObj = {}; }
+        return json(await handleSync({
+          token,
+          method: 'POST',
+          profileId: bodyObj.profileId,
+          watchlist: bodyObj.watchlist,
+          history: bodyObj.history,
+        }));
       }
-
-      // GET: fetch cloud watchlist & history
-      const { userId, email, profileId } = params;
-      if (!userId && !email) {
-        return { statusCode: 400, headers, body: JSON.stringify({ success: false, error: 'userId or email required' }) };
-      }
-      const cleanEmail = (email || '').trim().toLowerCase();
-      const pId = profileId || 'profile_main';
-      const primaryKey = cleanEmail ? `email:${cleanEmail}_${pId}` : `${userId}_${pId}`;
-
-      let cloudData = await getCloudItem('netflex_data', primaryKey);
-      if (!cloudData && userId) {
-        cloudData = await getCloudItem('netflex_data', `${userId}_${pId}`);
-      }
-      cloudData = cloudData || { watchlist: [], history: [] };
-
-      return {
-        statusCode: 200,
-        headers,
-        body: JSON.stringify({
-          success: true,
-          watchlist: cloudData.watchlist || [],
-          history: cloudData.history || []
-        })
-      };
+      return json(await handleSync({ token, method: 'GET', profileId: params.profileId }));
     }
 
     return { statusCode: 404, headers, body: JSON.stringify({ error: 'Not found' }) };
-  } catch (err) {
+  } catch {
+    console.error('API error');
     return {
       statusCode: 500,
       headers,
-      body: JSON.stringify({ error: err.message }),
+      body: JSON.stringify({ error: 'Internal server error' }),
     };
   }
 }

@@ -18,7 +18,7 @@ interface AuthModalProps {
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess }) => {
-  const { t, language } = useI18n();
+  const { t, lang } = useI18n();
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [account, setAccount] = useState('');
   const [username, setUsername] = useState('');
@@ -32,6 +32,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
 
   if (!isOpen) return null;
 
+  const describeAuthError = (codeOrMessage?: string) => {
+    if (codeOrMessage === 'invalid_credentials') return t('invalidCredentials');
+    if (codeOrMessage === 'email_taken') return t('emailExists');
+    if (codeOrMessage === 'invalid_input') return t('invalidRegistration');
+    if (codeOrMessage === 'auth_unconfigured') return t('authUnconfigured');
+    if (codeOrMessage === 'google_failed' || codeOrMessage === 'supabase_failed' || codeOrMessage === 'auth_failed') {
+      return t('authFailed');
+    }
+    return codeOrMessage || t('authFailed');
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
@@ -44,7 +55,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
           onSuccess(res.user);
           onClose();
         } else {
-          setError(res.error || t('accountNotFound'));
+          setError(describeAuthError(res.code || res.error));
         }
       } else {
         const res = await register(account, username, password);
@@ -52,7 +63,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
           onSuccess(res.user);
           onClose();
         } else {
-          setError(res.error || t('fillAllFields'));
+          setError(describeAuthError(res.code || res.error));
         }
       }
     } catch (err: any) {
@@ -66,7 +77,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
     setError('');
     setLoading(true);
     try {
-      const res = await signInWithGoogle(language);
+      const res = await signInWithGoogle(lang);
       if (res.needConfig) {
         setShowGoogleConfig(true);
         setLoading(false);
@@ -75,8 +86,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
       if (res.success && res.user) {
         onSuccess(res.user);
         onClose();
-      } else if (res.error) {
-        setError(res.error);
+      } else if (res.error || res.code) {
+        setError(describeAuthError(res.code || res.error));
         setLoading(false);
       }
     } catch (err: any) {
