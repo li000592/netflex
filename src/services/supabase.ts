@@ -55,123 +55,28 @@ export function getSupabase(): SupabaseClient | null {
   return null;
 }
 
-// Cloud Watchlist Operations
-export async function cloudFetchWatchlist(userId: string, profileId: string): Promise<WatchlistItem[]> {
-  const supabase = getSupabase();
-  if (!supabase) return [];
-
-  try {
-    const { data, error } = await supabase
-      .from('netflex_watchlist')
-      .select('data')
-      .eq('user_id', userId)
-      .eq('profile_id', profileId)
-      .order('created_at', { ascending: false });
-
-    if (error) {
-      console.warn('Supabase fetch watchlist error:', error.message);
-      return [];
-    }
-    return (data || []).map((row) => row.data as WatchlistItem);
-  } catch (err) {
-    console.error('Supabase fetch watchlist failed:', err);
-    return [];
-  }
+// Watch data and account rows are not readable with the anon key.
+// Sync goes through /api/user/sync, which checks a server session.
+// These exports remain so older imports fail closed instead of querying PostgREST.
+export async function cloudFetchWatchlist(_userId: string, _profileId: string): Promise<WatchlistItem[]> {
+  return [];
 }
 
 export async function cloudSaveWatchlist(
-  userId: string,
-  profileId: string,
-  item: WatchlistItem,
-  action: 'add' | 'remove'
-): Promise<void> {
-  const supabase = getSupabase();
-  if (!supabase) return;
+  _userId: string,
+  _profileId: string,
+  _item: WatchlistItem,
+  _action: 'add' | 'remove'
+): Promise<void> {}
 
-  try {
-    if (action === 'add') {
-      await supabase.from('netflex_watchlist').upsert(
-        {
-          user_id: userId,
-          profile_id: profileId,
-          item_id: item.id,
-          data: item,
-        },
-        { onConflict: 'user_id,profile_id,item_id' }
-      );
-    } else {
-      await supabase
-        .from('netflex_watchlist')
-        .delete()
-        .eq('user_id', userId)
-        .eq('profile_id', profileId)
-        .eq('item_id', item.id);
-    }
-  } catch (err) {
-    console.warn('Supabase save watchlist failed:', err);
-  }
-}
-
-// Cloud Watch History Operations
-export async function cloudFetchWatchHistory(userId: string, profileId: string): Promise<WatchHistoryItem[]> {
-  const supabase = getSupabase();
-  if (!supabase) return [];
-
-  try {
-    const { data, error } = await supabase
-      .from('netflex_watch_history')
-      .select('data')
-      .eq('user_id', userId)
-      .eq('profile_id', profileId)
-      .order('updated_at', { ascending: false })
-      .limit(60);
-
-    if (error) {
-      console.warn('Supabase fetch history error:', error.message);
-      return [];
-    }
-    return (data || []).map((row) => row.data as WatchHistoryItem);
-  } catch (err) {
-    console.error('Supabase fetch history failed:', err);
-    return [];
-  }
+export async function cloudFetchWatchHistory(_userId: string, _profileId: string): Promise<WatchHistoryItem[]> {
+  return [];
 }
 
 export async function cloudSaveWatchHistory(
-  userId: string,
-  profileId: string,
-  item: WatchHistoryItem
-): Promise<void> {
-  const supabase = getSupabase();
-  if (!supabase) return;
+  _userId: string,
+  _profileId: string,
+  _item: WatchHistoryItem
+): Promise<void> {}
 
-  try {
-    await supabase.from('netflex_watch_history').upsert(
-      {
-        user_id: userId,
-        profile_id: profileId,
-        item_id: item.id,
-        data: item,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'user_id,profile_id,item_id' }
-    );
-  } catch (err) {
-    console.warn('Supabase save watch history failed:', err);
-  }
-}
-
-export async function cloudClearWatchHistory(userId: string, profileId: string): Promise<void> {
-  const supabase = getSupabase();
-  if (!supabase) return;
-
-  try {
-    await supabase
-      .from('netflex_watch_history')
-      .delete()
-      .eq('user_id', userId)
-      .eq('profile_id', profileId);
-  } catch (err) {
-    console.warn('Supabase clear watch history failed:', err);
-  }
-}
+export async function cloudClearWatchHistory(_userId: string, _profileId: string): Promise<void> {}

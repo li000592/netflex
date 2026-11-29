@@ -1,13 +1,8 @@
 import { MediaItem, VideoDetail, WatchHistoryItem, WatchlistItem } from '../types';
+import { isTombstone, itemStamp, mergeRecords, visibleRecords } from '../server/syncMerge.js';
+import { resolveSourceId } from '../config/sources';
 import { getCurrentUser } from './auth';
-import {
-  cloudFetchWatchlist,
-  cloudSaveWatchlist,
-  cloudFetchWatchHistory,
-  cloudSaveWatchHistory,
-  cloudClearWatchHistory,
-  isSupabaseConfigured,
-} from './supabase';
+import { authHeaders, getSessionToken } from './session';
 
 const API_BASE = ''; // Relative path, works for both localhost:3000 and Netlify
 
@@ -470,14 +465,20 @@ export async function fetchHuakaiCatalog(
   }
 }
 
-export async function fetchVideoDetail(sourceUrl: string, id: string | number): Promise<VideoDetail | null> {
-  const cacheKey = `${sourceUrl}_${id}`;
+export async function fetchVideoDetail(sourceIdOrUrl: string, id: string | number): Promise<VideoDetail | null> {
+  const sourceId = resolveSourceId(sourceIdOrUrl);
+  const vodId = String(id ?? '');
+  if (!sourceId || !/^\d{1,12}$/.test(vodId)) return null;
+
+  const cacheKey = `${sourceId}_${vodId}`;
   if (detailCache.has(cacheKey)) {
     return detailCache.get(cacheKey)!;
   }
 
   try {
-    const res = await fetch(`${API_BASE}/api/detail?sourceUrl=${encodeURIComponent(sourceUrl)}&id=${encodeURIComponent(id)}`);
+    const res = await fetch(
+      `${API_BASE}/api/detail?sourceId=${encodeURIComponent(sourceId)}&id=${encodeURIComponent(vodId)}`
+    );
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data: VideoDetail = await res.json();
     detailCache.set(cacheKey, data);
@@ -491,191 +492,206 @@ export async function fetchVideoDetail(sourceUrl: string, id: string | number): 
 // Storage Keys with user isolation
 const BASE_HISTORY_KEY = 'netflex_watch_history';
 const BASE_WATCHLIST_KEY = 'netflex_watchlist';
+const CLOUD_PUSH_DELAY_MS = 60000;
 
-export function getWatchHistory(): WatchHistoryItem[] {
+let cloudPushTimer: number | null = null;
+let cloudPushPending = false;
+
+function readRaw<T>(baseKey: string): T[] {
   try {
-    const raw = localStorage.getItem(getStorageKey(BASE_HISTORY_KEY));
-    return raw ? JSON.parse(raw) : [];
+    const raw = localStorage.getItem(getStorageKey(baseKey));
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
   }
 }
 
-// Helper to push cloud sync asynchronously to Netflex backend API
-export async function pushCloudSync(
-  userId: string,
-  profileId: string,
-  watchlist?: WatchlistItem[],
-  history?: WatchHistoryItem[]
-): Promise<void> {
+function writeRaw(baseKey: string, items: unknown[]): void {
+  localStorage.setItem(getStorageKey(baseKey), JSON.stringify(items));
+}
+
+function librarySignature(list: { id?: string | number }[]): string {
+  return JSON.stringify(
+    list
+      .map((item) => [String(item?.id ?? ''), itemStamp(item), isTombstone(item) ? 1 : 0])
+      .sort()
+  );
+}
+
+function notifyLibrary(): void {
   try {
-    const user = getCurrentUser();
-    await fetch(`${API_BASE}/api/user/sync`, {
+    window.dispatchEvent(new Event('netflex-library-updated'));
+  } catch {}
+}
+
+/** Fold pre-login guest rows into the signed-in profile using the same newest-wins rule. */
+function absorbGuest(): void {
+  const user = getCurrentUser();
+  if (!user) return;
+  const guestWatchlistRaw = localStorage.getItem('netflex_watchlist_guest');
+  const guestHistoryRaw = localStorage.getItem('netflex_watch_history_guest');
+  if (!guestWatchlistRaw && !guestHistoryRaw) return;
+  let guestList: WatchlistItem[] = [];
+  let guestHist: WatchHistoryItem[] = [];
+  try {
+    if (guestWatchlistRaw) guestList = JSON.parse(guestWatchlistRaw);
+  } catch {}
+  try {
+    if (guestHistoryRaw) guestHist = JSON.parse(guestHistoryRaw);
+  } catch {}
+  writeRaw(BASE_WATCHLIST_KEY, mergeRecords(readRaw<WatchlistItem>(BASE_WATCHLIST_KEY), guestList));
+  writeRaw(BASE_HISTORY_KEY, mergeRecords(readRaw<WatchHistoryItem>(BASE_HISTORY_KEY), guestHist));
+  localStorage.removeItem('netflex_watchlist_guest');
+  localStorage.removeItem('netflex_watch_history_guest');
+  scheduleCloudPush();
+}
+
+function visibleHistory(): WatchHistoryItem[] {
+  return visibleRecords(readRaw<WatchHistoryItem>(BASE_HISTORY_KEY))
+    .sort((a, b) => itemStamp(b) - itemStamp(a))
+    .slice(0, 50);
+}
+
+export function getWatchHistory(): WatchHistoryItem[] {
+  absorbGuest();
+  return visibleHistory();
+}
+
+async function pushCloudSyncNow(): Promise<void> {
+  const user = getCurrentUser();
+  if (!user || user.id === 'user_guest_demo' || !getSessionToken()) return;
+  try {
+    const res = await fetch(`${API_BASE}/api/user/sync`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders(true),
+      keepalive: true,
       body: JSON.stringify({
-        userId,
-        email: user?.email || '',
-        profileId,
-        watchlist: watchlist || getWatchlist(),
-        history: history || getWatchHistory(),
+        profileId: user.currentProfileId,
+        watchlist: readRaw<WatchlistItem>(BASE_WATCHLIST_KEY),
+        history: readRaw<WatchHistoryItem>(BASE_HISTORY_KEY),
       }),
     });
-  } catch (err) {
-    console.warn('[CloudSync] Failed to push to backend API:', err);
+    if (res.status === 401) {
+      window.dispatchEvent(new Event('netflex-auth-expired'));
+    }
+  } catch {
+    console.warn('[CloudSync] Failed to push to backend API');
   }
 }
 
-// Background sync helper from cloud (Netflex Cloud Store & Supabase fallback)
+export function scheduleCloudPush(): void {
+  if (!getSessionToken() || getCurrentUser()?.id === 'user_guest_demo') return;
+  cloudPushPending = true;
+  if (cloudPushTimer != null) return;
+  cloudPushTimer = window.setTimeout(() => {
+    cloudPushTimer = null;
+    void flushCloudPush();
+  }, CLOUD_PUSH_DELAY_MS);
+}
+
+export async function flushCloudPush(): Promise<void> {
+  if (cloudPushTimer != null) {
+    window.clearTimeout(cloudPushTimer);
+    cloudPushTimer = null;
+  }
+  if (!cloudPushPending) return;
+  cloudPushPending = false;
+  await pushCloudSyncNow();
+}
+
+export async function mergeRemoteLibrary(
+  cloudWatchlist?: WatchlistItem[] | null,
+  cloudHistory?: WatchHistoryItem[] | null
+): Promise<{ watchlist: WatchlistItem[]; history: WatchHistoryItem[] }> {
+  absorbGuest();
+  const mergedWatchlist = mergeRecords(readRaw<WatchlistItem>(BASE_WATCHLIST_KEY), cloudWatchlist || []);
+  const mergedHistory = mergeRecords(readRaw<WatchHistoryItem>(BASE_HISTORY_KEY), cloudHistory || []);
+  writeRaw(BASE_WATCHLIST_KEY, mergedWatchlist);
+  writeRaw(BASE_HISTORY_KEY, mergedHistory);
+  if (
+    librarySignature(mergedWatchlist) !== librarySignature(cloudWatchlist || []) ||
+    librarySignature(mergedHistory) !== librarySignature(cloudHistory || [])
+  ) {
+    scheduleCloudPush();
+  }
+  notifyLibrary();
+  return {
+    watchlist: visibleRecords(mergedWatchlist),
+    history: visibleRecords(mergedHistory)
+      .sort((a, b) => itemStamp(b) - itemStamp(a))
+      .slice(0, 50),
+  };
+}
+
 export async function syncCloudData(): Promise<{ watchlist: WatchlistItem[]; history: WatchHistoryItem[] }> {
   const user = getCurrentUser();
-  if (!user) {
+  if (!user || user.id === 'user_guest_demo' || !getSessionToken()) {
     return { watchlist: getWatchlist(), history: getWatchHistory() };
   }
 
-  // Check and absorb any local guest data first into this account
-  try {
-    const guestWatchlistRaw = localStorage.getItem('netflex_watchlist_guest');
-    const guestHistoryRaw = localStorage.getItem('netflex_watch_history_guest');
-    const curList = getWatchlist();
-    const curHist = getWatchHistory();
-    let guestList: WatchlistItem[] = [];
-    let guestHist: WatchHistoryItem[] = [];
-    if (guestWatchlistRaw) guestList = JSON.parse(guestWatchlistRaw);
-    if (guestHistoryRaw) guestHist = JSON.parse(guestHistoryRaw);
-    let changed = false;
-    for (const g of guestList) {
-      if (!curList.some((item) => item.id === g.id)) {
-        curList.push(g);
-        changed = true;
-      }
-    }
-    for (const h of guestHist) {
-      if (!curHist.some((item) => item.id === h.id)) {
-        curHist.push(h);
-        changed = true;
-      }
-    }
-    if (changed) {
-      localStorage.setItem(getStorageKey(BASE_WATCHLIST_KEY), JSON.stringify(curList));
-      localStorage.setItem(getStorageKey(BASE_HISTORY_KEY), JSON.stringify(curHist));
-      localStorage.removeItem('netflex_watchlist_guest');
-      localStorage.removeItem('netflex_watch_history_guest');
-    }
-  } catch {}
-
-  // 1. Try Netflex native Cloud API (sending both userId and email)
   try {
     const res = await fetch(
-      `${API_BASE}/api/user/sync?userId=${encodeURIComponent(user.id)}&email=${encodeURIComponent(
-        user.email || ''
-      )}&profileId=${encodeURIComponent(user.currentProfileId)}`
+      `${API_BASE}/api/user/sync?profileId=${encodeURIComponent(user.currentProfileId)}`,
+      { headers: authHeaders() }
     );
+    if (res.status === 401) {
+      window.dispatchEvent(new Event('netflex-auth-expired'));
+      return { watchlist: getWatchlist(), history: getWatchHistory() };
+    }
     if (res.ok) {
       const data = await res.json();
       if (data.success) {
-        const localList = getWatchlist();
-        const localHist = getWatchHistory();
-
-        // Merge lists (preserve all items, no duplicates, order by newest)
-        const cloudList: WatchlistItem[] = data.watchlist || [];
-        const cloudHist: WatchHistoryItem[] = data.history || [];
-
-        const mergedWatchlist = [...cloudList];
-        for (const item of localList) {
-          if (!mergedWatchlist.some((w) => w.id === item.id)) {
-            mergedWatchlist.push(item);
-          }
-        }
-
-        const mergedHistory = [...cloudHist];
-        for (const item of localHist) {
-          if (!mergedHistory.some((h) => h.id === item.id)) {
-            mergedHistory.push(item);
-          }
-        }
-
-        localStorage.setItem(getStorageKey(BASE_WATCHLIST_KEY), JSON.stringify(mergedWatchlist));
-        localStorage.setItem(getStorageKey(BASE_HISTORY_KEY), JSON.stringify(mergedHistory));
-
-        // If local had items not in cloud, automatically push the merged set up
-        const localHasNew = localList.some((l) => !cloudList.some((c) => c.id === l.id));
-        const localHistHasNew = localHist.some((l) => !cloudHist.some((c) => c.id === l.id));
-        if (
-          localHasNew ||
-          localHistHasNew ||
-          mergedWatchlist.length !== cloudList.length ||
-          mergedHistory.length !== cloudHist.length
-        ) {
-          await pushCloudSync(user.id, user.currentProfileId, mergedWatchlist, mergedHistory);
-        }
-
-        return { watchlist: mergedWatchlist, history: mergedHistory };
+        return mergeRemoteLibrary(data.watchlist || [], data.history || []);
       }
     }
-  } catch (err) {
-    console.warn('[CloudSync] Sync fetch error, checking Supabase fallback:', err);
-  }
-
-  // 2. Supabase Cloud Sync Fallback (if configured)
-  if (isSupabaseConfigured()) {
-    try {
-      const [cloudList, cloudHist] = await Promise.all([
-        cloudFetchWatchlist(user.id, user.currentProfileId),
-        cloudFetchWatchHistory(user.id, user.currentProfileId),
-      ]);
-
-      if (cloudList && cloudList.length > 0) {
-        localStorage.setItem(getStorageKey(BASE_WATCHLIST_KEY), JSON.stringify(cloudList));
-      }
-      if (cloudHist && cloudHist.length > 0) {
-        localStorage.setItem(getStorageKey(BASE_HISTORY_KEY), JSON.stringify(cloudHist));
-      }
-
-      return {
-        watchlist: cloudList.length > 0 ? cloudList : getWatchlist(),
-        history: cloudHist.length > 0 ? cloudHist : getWatchHistory(),
-      };
-    } catch (err) {
-      console.warn('[CloudSync] Supabase sync fallback failed:', err);
-    }
+  } catch {
+    console.warn('[CloudSync] Sync fetch error');
   }
 
   return { watchlist: getWatchlist(), history: getWatchHistory() };
 }
 
-// Force upload current device watchlist and history directly to cloud
 export async function forceUploadCurrentDeviceToCloud(): Promise<{ success: boolean; watchlistCount: number; historyCount: number }> {
   const user = getCurrentUser();
-  if (!user) {
+  if (!user || !getSessionToken()) {
     return { success: false, watchlistCount: 0, historyCount: 0 };
   }
-  const watchlist = getWatchlist();
-  const history = getWatchHistory();
-  await pushCloudSync(user.id, user.currentProfileId, watchlist, history);
-  return { success: true, watchlistCount: watchlist.length, historyCount: history.length };
+  cloudPushPending = true;
+  await flushCloudPush();
+  return {
+    success: true,
+    watchlistCount: getWatchlist().length,
+    historyCount: getWatchHistory().length,
+  };
 }
 
-export function saveWatchHistory(item: WatchHistoryItem): void {
+export function saveWatchHistory(item: WatchHistoryItem, opts?: { flush?: boolean }): void {
   try {
-    const key = getStorageKey(BASE_HISTORY_KEY);
-    const itemTitle = item.title?.trim().toLowerCase();
-    const history = getWatchHistory().filter((h) => {
-      if (h.id === item.id) return false;
-      if (itemTitle && h.title && h.title.trim().toLowerCase() === itemTitle) return false;
-      return true;
-    });
-    history.unshift(item);
-    const sliced = history.slice(0, 50);
-    localStorage.setItem(key, JSON.stringify(sliced));
-
-    // Cloud sync to backend API & Supabase
-    const user = getCurrentUser();
-    if (user) {
-      pushCloudSync(user.id, user.currentProfileId, getWatchlist(), sliced);
-      if (isSupabaseConfigured()) {
-        cloudSaveWatchHistory(user.id, user.currentProfileId, item);
+    const now = item.updatedAt || Date.now();
+    const title = item.title?.trim().toLowerCase();
+    const raw = readRaw<WatchHistoryItem>(BASE_HISTORY_KEY);
+    const stamped = raw.map((entry) => {
+      if (entry.id === item.id) return entry;
+      if (title && entry.title && entry.title.trim().toLowerCase() === title && !isTombstone(entry)) {
+        return { ...entry, deletedAt: now, updatedAt: now };
       }
+      return entry;
+    });
+    const fresh: WatchHistoryItem = { ...item, updatedAt: now };
+    delete fresh.deletedAt;
+    let next = mergeRecords(stamped, [fresh]);
+    const visible = visibleRecords(next).sort((a, b) => itemStamp(b) - itemStamp(a));
+    if (visible.length > 80) {
+      const drop = new Set(visible.slice(80).map((entry) => entry.id));
+      next = next.map((entry) => (drop.has(entry.id) ? { ...entry, deletedAt: now, updatedAt: now } : entry));
+    }
+    writeRaw(BASE_HISTORY_KEY, next);
+    if (opts?.flush) {
+      cloudPushPending = true;
+      void flushCloudPush();
+    } else {
+      scheduleCloudPush();
     }
   } catch (err) {
     console.error('Failed to save history:', err);
@@ -684,84 +700,47 @@ export function saveWatchHistory(item: WatchHistoryItem): void {
 
 export function clearWatchHistory(): void {
   try {
-    localStorage.removeItem(getStorageKey(BASE_HISTORY_KEY));
-    const user = getCurrentUser();
-    if (user) {
-      pushCloudSync(user.id, user.currentProfileId, getWatchlist(), []);
-      if (isSupabaseConfigured()) {
-        cloudClearWatchHistory(user.id, user.currentProfileId);
-      }
-    }
+    const now = Date.now();
+    const next = readRaw<WatchHistoryItem>(BASE_HISTORY_KEY).map((entry) =>
+      isTombstone(entry) ? entry : { ...entry, deletedAt: now, updatedAt: now }
+    );
+    writeRaw(BASE_HISTORY_KEY, next);
+    cloudPushPending = true;
+    void flushCloudPush();
+    notifyLibrary();
   } catch {}
 }
 
 export function getWatchlist(): WatchlistItem[] {
-  try {
-    const key = getStorageKey(BASE_WATCHLIST_KEY);
-    const raw = localStorage.getItem(key);
-    let list: WatchlistItem[] = raw ? JSON.parse(raw) : [];
-
-    // Auto-migrate guest watchlist if user is logged in and guest list has items
-    const user = getCurrentUser();
-    if (user) {
-      const guestRaw = localStorage.getItem('netflex_watchlist_guest');
-      if (guestRaw) {
-        try {
-          const guestList = JSON.parse(guestRaw);
-          if (Array.isArray(guestList) && guestList.length > 0) {
-            let changed = false;
-            for (const g of guestList) {
-              if (!list.some((item) => item.id === g.id)) {
-                list.push(g);
-                changed = true;
-              }
-            }
-            if (changed) {
-              localStorage.setItem(key, JSON.stringify(list));
-              localStorage.removeItem('netflex_watchlist_guest');
-              pushCloudSync(user.id, user.currentProfileId, list, getWatchHistory());
-            }
-          }
-        } catch {}
-      }
-    }
-
-    return list;
-  } catch {
-    return [];
-  }
+  absorbGuest();
+  return visibleRecords(readRaw<WatchlistItem>(BASE_WATCHLIST_KEY));
 }
 
 export function toggleWatchlist(item: WatchlistItem): boolean {
   try {
-    const key = getStorageKey(BASE_WATCHLIST_KEY);
-    const list = getWatchlist();
-    const exists = list.some((w) => w.id === item.id);
-    let updated: WatchlistItem[];
-    if (exists) {
-      updated = list.filter((w) => w.id !== item.id);
+    const now = Date.now();
+    const raw = readRaw<WatchlistItem>(BASE_WATCHLIST_KEY);
+    const existing = raw.find((entry) => entry.id === item.id && !isTombstone(entry));
+    let next: WatchlistItem[];
+    if (existing) {
+      next = raw.map((entry) => (entry.id === item.id ? { ...entry, deletedAt: now, updatedAt: now } : entry));
     } else {
-      updated = [item, ...list];
+      const added: WatchlistItem = { ...item, addedAt: item.addedAt || now, updatedAt: now };
+      delete added.deletedAt;
+      next = mergeRecords(raw, [added]);
     }
-    localStorage.setItem(key, JSON.stringify(updated));
-
-    // Cloud sync to backend API & Supabase
-    const user = getCurrentUser();
-    if (user) {
-      pushCloudSync(user.id, user.currentProfileId, updated, getWatchHistory());
-      if (isSupabaseConfigured()) {
-        cloudSaveWatchlist(user.id, user.currentProfileId, item, exists ? 'remove' : 'add');
-      }
-    }
-
-    return !exists;
+    writeRaw(BASE_WATCHLIST_KEY, next);
+    cloudPushPending = true;
+    void flushCloudPush();
+    notifyLibrary();
+    return !existing;
   } catch {
     return false;
   }
 }
 
 export function isInWatchlist(id: string): boolean {
-  return getWatchlist().some((w) => w.id === id);
+  return getWatchlist().some((entry) => entry.id === id);
 }
 
 // -------------------------------------------------------------

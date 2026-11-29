@@ -2,84 +2,73 @@ import { getStore } from '@netlify/blobs';
 import fs from 'fs';
 import path from 'path';
 
-// In-memory cache for fast response
-const memoryCache = new Map();
-
-// Helper to get Netlify Blobs store safely
+/**
+ * User data must not sit in a process-wide cache. Netlify runs many isolates,
+ * and a module-level Map kept serving stale watch history after another
+ * isolate had already written the blob. Reads go to Blobs with strong
+ * consistency, or to the local file fallback when Blobs is not configured.
+ */
 function getNetlifyBlobStore(name) {
   try {
-    return getStore(name);
-  } catch (err) {
+    return getStore({ name, consistency: 'strong' });
+  } catch {
+    try {
+      return getStore(name);
+    } catch {
+      return null;
+    }
+  }
+}
+
+function localFilePath(storeName, key) {
+  const dir = path.join(process.cwd(), '.data');
+  const safeKey = String(key).replace(/[^a-zA-Z0-9_-]/g, '_');
+  return { dir, filePath: path.join(dir, `${storeName}_${safeKey}.json`) };
+}
+
+function readLocal(storeName, key) {
+  try {
+    const { filePath } = localFilePath(storeName, key);
+    if (!fs.existsSync(filePath)) return null;
+    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  } catch {
     return null;
   }
 }
 
-/**
- * Get an item from cloud store
- */
-export async function getCloudItem(storeName, key) {
-  const cacheKey = `${storeName}:${key}`;
-  if (memoryCache.has(cacheKey)) {
-    return memoryCache.get(cacheKey);
+function writeLocal(storeName, key, value) {
+  try {
+    const { dir, filePath } = localFilePath(storeName, key);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(filePath, JSON.stringify(value), 'utf8');
+  } catch {
+    // local fallback is best-effort
   }
+}
 
-  // 1. Try Netlify Blobs (Production)
+export async function getCloudItem(storeName, key) {
   const store = getNetlifyBlobStore(storeName);
   if (store) {
     try {
       const data = await store.get(key, { type: 'json' });
-      if (data !== undefined && data !== null) {
-        memoryCache.set(cacheKey, data);
-        return data;
-      }
-    } catch (e) {
-      // Netlify blob store read fallback
+      return data === undefined ? null : data;
+    } catch {
+      // Blobs is not actually available in this process (local dev).
     }
   }
-
-  // 2. Local File Fallback (Development & Offline Node)
-  try {
-    const dir = path.join(process.cwd(), '.data');
-    const safeKey = key.replace(/[^a-zA-Z0-9_-]/g, '_');
-    const filePath = path.join(dir, `${storeName}_${safeKey}.json`);
-    if (fs.existsSync(filePath)) {
-      const content = fs.readFileSync(filePath, 'utf-8');
-      const parsed = JSON.parse(content);
-      memoryCache.set(cacheKey, parsed);
-      return parsed;
-    }
-  } catch (e) {}
-
-  return null;
+  return readLocal(storeName, key);
 }
 
-/**
- * Save an item to cloud store
- */
 export async function setCloudItem(storeName, key, value) {
-  const cacheKey = `${storeName}:${key}`;
-  memoryCache.set(cacheKey, value);
-
-  // 1. Try Netlify Blobs (Production)
   const store = getNetlifyBlobStore(storeName);
   if (store) {
     try {
       await store.setJSON(key, value);
-    } catch (e) {
-      console.warn(`[CloudStore] Netlify Blobs set failed for ${key}:`, e.message);
+      return value;
+    } catch {
+      console.warn(`[CloudStore] Netlify Blobs set failed for ${storeName}`);
     }
   }
-
-  // 2. Local File Fallback (Development & Offline Node)
-  try {
-    const dir = path.join(process.cwd(), '.data');
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
-    const safeKey = key.replace(/[^a-zA-Z0-9_-]/g, '_');
-    const filePath = path.join(dir, `${storeName}_${safeKey}.json`);
-    fs.writeFileSync(filePath, JSON.stringify(value, null, 2), 'utf-8');
-  } catch (e) {}
-
+  writeLocal(storeName, key, value);
   return value;
 }

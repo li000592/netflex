@@ -1,4 +1,0 @@
-User-agent: *
-Allow: /
-
-Sitemap: https://1netflex.netlify.app/sitemap.xml

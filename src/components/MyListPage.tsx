@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { Bookmark, History, Trash2, Play, Lock, User as UserIcon, Calendar, Sparkles, Film, Download, HardDrive } from 'lucide-react';
+import { Bookmark, History, Trash2, Play, Lock, User as UserIcon, Calendar, Sparkles, Film, Download, HardDrive, RotateCcw, CheckCircle, Loader2, AlertCircle } from 'lucide-react';
 import { MediaItem, WatchHistoryItem, WatchlistItem, Episode, User, UserProfile } from '../types';
-import { getWatchHistory, getWatchlist, clearWatchHistory, getAnimeSchedule, syncCloudData } from '../services/api';
+import { getWatchHistory, getWatchlist, clearWatchHistory, getAnimeSchedule } from '../services/api';
 import { useOfflineDownloads } from '../hooks/useOfflineDownloads';
 import { formatBytes } from '../services/offlineStorage';
 import { MovieCard } from './MovieCard';
@@ -44,41 +44,13 @@ export const MyListPage: React.FC<MyListPageProps> = ({
 
   useEffect(() => {
     reloadData();
-    if (currentUser) {
-      const doSync = () => {
-        syncCloudData().then((res) => {
-          if (res && res.watchlist) {
-            setWatchlist(res.watchlist);
-            setHistory(res.history);
-          } else {
-            setWatchlist(getWatchlist());
-            setHistory(getWatchHistory());
-          }
-        });
-      };
+  }, [watchlistIds, currentUser, currentProfile]);
 
-      // 1. Initial sync
-      doSync();
-
-      // 2. Re-sync automatically on tab focus / phone unlock
-      const handleVisibility = () => {
-        if (document.visibilityState === 'visible') {
-          doSync();
-        }
-      };
-      window.addEventListener('visibilitychange', handleVisibility);
-      window.addEventListener('focus', doSync);
-
-      // 3. Periodic background sync every 15 seconds
-      const interval = setInterval(doSync, 15000);
-
-      return () => {
-        window.removeEventListener('visibilitychange', handleVisibility);
-        window.removeEventListener('focus', doSync);
-        clearInterval(interval);
-      };
-    }
-  }, [watchlistIds, currentUser, currentProfile, activeTab]);
+  useEffect(() => {
+    const onUpdate = () => reloadData();
+    window.addEventListener('netflex-library-updated', onUpdate);
+    return () => window.removeEventListener('netflex-library-updated', onUpdate);
+  }, [currentUser, currentProfile]);
 
   const todayChineseDay = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][new Date().getDay()];
 

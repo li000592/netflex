@@ -40,3 +40,25 @@ export const VIDEO_SOURCES = [
   { id: 'maoyan', name: '猫眼资源', url: 'https://api.maoyanapi.top/api.php/provide/vod', category: 'general', priority: 12 },
   { id: 'yaya', name: '丫丫资源', url: 'https://cj.yayazy.net/api.php/provide/vod', category: 'general', priority: 13 }
 ];
+
+/** Map a source id or a known source URL to a configured source id. Unknown URLs return null. */
+export function resolveSourceId(sourceIdOrUrl) {
+  if (!sourceIdOrUrl) return null;
+  const raw = String(sourceIdOrUrl).trim();
+  if (!raw) return null;
+  const byId = VIDEO_SOURCES.find((source) => source.id === raw);
+  if (byId) return byId.id;
+  try {
+    const given = new URL(raw);
+    const byUrl = VIDEO_SOURCES.find((source) => {
+      const known = new URL(source.url);
+      return (
+        known.hostname.toLowerCase() === given.hostname.toLowerCase() &&
+        known.pathname === given.pathname
+      );
+    });
+    return byUrl ? byUrl.id : null;
+  } catch {
+    return null;
+  }
+}

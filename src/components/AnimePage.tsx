@@ -109,7 +109,7 @@ export const AnimePage: React.FC<AnimePageProps> = ({
   watchlistIds,
   onToggleFavorite,
 }) => {
-  const { t, language } = useI18n();
+  const { t, lang } = useI18n();
 
   // Active Category Tab
   const [activeTab, setActiveTab] = useState<AnimeCategoryMode>('all');
@@ -481,7 +481,7 @@ export const AnimePage: React.FC<AnimePageProps> = ({
             <div className="flex items-center space-x-1.5 pr-2 border-r border-white/15 flex-shrink-0">
               <span className="w-2.5 h-2.5 rounded-full bg-[#E50914] animate-ping" />
               <span className="text-sm font-black tracking-wider uppercase text-white">
-                {language === 'en' ? 'ANIME' : '新番专区'}
+                {lang === 'en' ? 'ANIME' : '新番专区'}
               </span>
             </div>
 
@@ -503,7 +503,7 @@ export const AnimePage: React.FC<AnimePageProps> = ({
                   }`}
                 >
                   {tab.icon}
-                  <span>{language === 'en' ? tab.enLabel : tab.label}</span>
+                  <span>{lang === 'en' ? tab.enLabel : tab.label}</span>
                   {tab.badge && (
                     <span className="ml-1.5 text-[9px] bg-white/20 text-white px-1.5 py-0.2 rounded-full font-mono">
                       {tab.badge}
@@ -564,7 +564,7 @@ export const AnimePage: React.FC<AnimePageProps> = ({
                 {top10Anime.length > 0 && (
                   <div className="relative -mt-8 sm:-mt-16 z-20">
                     <MovieRow
-                      title={language === 'en' ? '🏆 Top 10 Anime Today' : '🏆 Top 10 今日追番热榜'}
+                      title={lang === 'en' ? '🏆 Top 10 Anime Today' : '🏆 Top 10 今日追番热榜'}
                       movies={top10Anime}
                       isTop10
                       onPlay={onPlay}
@@ -578,7 +578,7 @@ export const AnimePage: React.FC<AnimePageProps> = ({
                 {/* Row 2: 🌸 2026 最新季度新番 (Simulcast Hot) */}
                 {latestAnime.length > 0 && (
                   <MovieRow
-                    title={language === 'en' ? '🌸 2026 Trending Simulcast' : '🌸 2026 最新季度热播新番'}
+                    title={lang === 'en' ? '🌸 2026 Trending Simulcast' : '🌸 2026 最新季度热播新番'}
                     movies={latestAnime}
                     onPlay={onPlay}
                     onOpenDetail={onOpenDetail}
@@ -596,14 +596,14 @@ export const AnimePage: React.FC<AnimePageProps> = ({
                         <div className="flex items-center space-x-2">
                           <Calendar className="w-5 h-5 text-pink-400" />
                           <h2 className="text-lg sm:text-xl font-bold text-white tracking-wide">
-                            {language === 'en' ? 'Daily Broadcast Timeline' : '📅 每日放送时间线 (周更表)'}
+                            {lang === 'en' ? 'Daily Broadcast Timeline' : '📅 每日放送时间线 (周更表)'}
                           </h2>
                           <span className="text-xs bg-[#E50914] text-white px-2 py-0.5 rounded font-mono font-semibold">
                             LIVE
                           </span>
                         </div>
                         <p className="text-xs text-gray-400 mt-1">
-                          {language === 'en'
+                          {lang === 'en'
                             ? 'Synchronized with Tokyo TV stations & Bangumi. Airing daily.'
                             : '同步日本各大电视台放送时刻，极速直连高清播放与全网弹幕。'}
                         </p>
@@ -706,7 +706,7 @@ export const AnimePage: React.FC<AnimePageProps> = ({
                 {/* Row 4: 🎬 动画剧场版与电影巅峰 (Theatrical Movies) */}
                 {theatricalAnime.length > 0 && (
                   <MovieRow
-                    title={language === 'en' ? '🎬 Theatrical Anime Movies' : '🎬 剧场版巅峰 & 动画大电影'}
+                    title={lang === 'en' ? '🎬 Theatrical Anime Movies' : '🎬 剧场版巅峰 & 动画大电影'}
                     movies={theatricalAnime}
                     onPlay={onPlay}
                     onOpenDetail={onOpenDetail}
@@ -719,7 +719,7 @@ export const AnimePage: React.FC<AnimePageProps> = ({
                 {/* Row 5: 🧙 异世界转生与奇幻冒险 (Isekai & Fantasy) */}
                 {isekaiAnime.length > 0 && (
                   <MovieRow
-                    title={language === 'en' ? '🧙 Isekai & Fantasy Adventures' : '🧙 异世界转生与奇幻物语'}
+                    title={lang === 'en' ? '🧙 Isekai & Fantasy Adventures' : '🧙 异世界转生与奇幻物语'}
                     movies={isekaiAnime}
                     onPlay={onPlay}
                     onOpenDetail={onOpenDetail}
@@ -732,7 +732,7 @@ export const AnimePage: React.FC<AnimePageProps> = ({
                 {/* Row 6: ⚔️ 少年热血与激斗传奇 (Shonen & Action) */}
                 {shonenAnime.length > 0 && (
                   <MovieRow
-                    title={language === 'en' ? '⚔️ Shonen & Action Battles' : '⚔️ 少年热血与对决传奇'}
+                    title={lang === 'en' ? '⚔️ Shonen & Action Battles' : '⚔️ 少年热血与对决传奇'}
                     movies={shonenAnime}
                     onPlay={onPlay}
                     onOpenDetail={onOpenDetail}
@@ -745,7 +745,7 @@ export const AnimePage: React.FC<AnimePageProps> = ({
                 {/* Row 7: ☕ 青春恋爱与日常治愈 (Romance & Slice of Life) */}
                 {romanceAnime.length > 0 && (
                   <MovieRow
-                    title={language === 'en' ? '☕ Romance & Slice of Life' : '☕ 青春恋爱与日常治愈'}
+                    title={lang === 'en' ? '☕ Romance & Slice of Life' : '☕ 青春恋爱与日常治愈'}
                     movies={romanceAnime}
                     onPlay={onPlay}
                     onOpenDetail={onOpenDetail}
@@ -758,7 +758,7 @@ export const AnimePage: React.FC<AnimePageProps> = ({
                 {/* Row 8: 🔮 未来科幻与机战传奇 (Sci-Fi & Mecha) */}
                 {scifiAnime.length > 0 && (
                   <MovieRow
-                    title={language === 'en' ? '🔮 Sci-Fi & Mecha Legends' : '🔮 未来科幻与机战传奇'}
+                    title={lang === 'en' ? '🔮 Sci-Fi & Mecha Legends' : '🔮 未来科幻与机战传奇'}
                     movies={scifiAnime}
                     onPlay={onPlay}
                     onOpenDetail={onOpenDetail}
@@ -771,7 +771,7 @@ export const AnimePage: React.FC<AnimePageProps> = ({
                 {/* Row 9: 👑 豆瓣 9.0+ 殿堂神作 (Classics) */}
                 {classicsAnime.length > 0 && (
                   <MovieRow
-                    title={language === 'en' ? '👑 Top Rated Classics (9.0+)' : '👑 豆瓣 9.0+ 影史殿堂神作'}
+                    title={lang === 'en' ? '👑 Top Rated Classics (9.0+)' : '👑 豆瓣 9.0+ 影史殿堂神作'}
                     movies={classicsAnime}
                     onPlay={onPlay}
                     onOpenDetail={onOpenDetail}
@@ -794,10 +794,10 @@ export const AnimePage: React.FC<AnimePageProps> = ({
                 <span>Simulcast Schedule · 每日连载周历</span>
               </div>
               <h1 className="text-2xl sm:text-3xl font-black text-white">
-                {language === 'en' ? 'Weekly Anime Broadcast Calendar' : '📅 日本新番每日放送表'}
+                {lang === 'en' ? 'Weekly Anime Broadcast Calendar' : '📅 日本新番每日放送表'}
               </h1>
               <p className="text-xs sm:text-sm text-gray-300 mt-2 max-w-2xl leading-relaxed">
-                {language === 'en'
+                {lang === 'en'
                   ? 'Real-time broadcast schedule synchronized with Bangumi and Japanese TV channels. Never miss an episode.'
                   : '实时同步 Bangumi 与东京各大电视频道新番档期，极速无删减秒播，支持弹幕实时互动与切换片源。'}
               </p>
@@ -903,7 +903,7 @@ export const AnimePage: React.FC<AnimePageProps> = ({
                 <h1 className="text-xl sm:text-2xl font-black text-white flex items-center">
                   {CATEGORY_TABS.find((t) => t.id === activeTab)?.icon}
                   <span className="ml-2">
-                    {language === 'en'
+                    {lang === 'en'
                       ? CATEGORY_TABS.find((t) => t.id === activeTab)?.enLabel
                       : CATEGORY_TABS.find((t) => t.id === activeTab)?.label}
                   </span>

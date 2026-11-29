@@ -41,10 +41,52 @@ alter table public.netflex_watchlist enable row level security;
 alter table public.netflex_watch_history enable row level security;
 alter table public.netflex_accounts enable row level security;
 
--- 5. Open Public Access Policies (Allows seamless client app access)
-create policy "Allow all public on watchlist" on public.netflex_watchlist for all using (true) with check (true);
-create policy "Allow all public on watch history" on public.netflex_watch_history for all using (true) with check (true);
-create policy "Allow all public on accounts" on public.netflex_accounts for all using (true) with check (true);
+-- 5. Lock the tables down.
+--    anon cannot read or write anything.
+--    authenticated Supabase Auth users can touch only library rows whose
+--    user_id equals auth.uid()::text. Legacy ids (user_*, google_*) do not match.
+--    netflex_accounts (including password_hash) has no client access.
+--    The service role bypasses RLS and must stay on the server.
+drop policy if exists "Allow all public on watchlist" on public.netflex_watchlist;
+drop policy if exists "Allow all public on watch history" on public.netflex_watch_history;
+drop policy if exists "Allow all public on accounts" on public.netflex_accounts;
+drop policy if exists "watchlist_owner_select" on public.netflex_watchlist;
+drop policy if exists "watchlist_owner_insert" on public.netflex_watchlist;
+drop policy if exists "watchlist_owner_update" on public.netflex_watchlist;
+drop policy if exists "watchlist_owner_delete" on public.netflex_watchlist;
+drop policy if exists "history_owner_select" on public.netflex_watch_history;
+drop policy if exists "history_owner_insert" on public.netflex_watch_history;
+drop policy if exists "history_owner_update" on public.netflex_watch_history;
+drop policy if exists "history_owner_delete" on public.netflex_watch_history;
+
+revoke all on table public.netflex_accounts from public, anon, authenticated;
+revoke all on table public.netflex_watchlist from public, anon, authenticated;
+revoke all on table public.netflex_watch_history from public, anon, authenticated;
+
+grant select, insert, update, delete on table public.netflex_watchlist to authenticated;
+grant select, insert, update, delete on table public.netflex_watch_history to authenticated;
+
+create policy "watchlist_owner_select" on public.netflex_watchlist
+  for select to authenticated using (user_id = (select auth.uid())::text);
+create policy "watchlist_owner_insert" on public.netflex_watchlist
+  for insert to authenticated with check (user_id = (select auth.uid())::text);
+create policy "watchlist_owner_update" on public.netflex_watchlist
+  for update to authenticated
+  using (user_id = (select auth.uid())::text)
+  with check (user_id = (select auth.uid())::text);
+create policy "watchlist_owner_delete" on public.netflex_watchlist
+  for delete to authenticated using (user_id = (select auth.uid())::text);
+
+create policy "history_owner_select" on public.netflex_watch_history
+  for select to authenticated using (user_id = (select auth.uid())::text);
+create policy "history_owner_insert" on public.netflex_watch_history
+  for insert to authenticated with check (user_id = (select auth.uid())::text);
+create policy "history_owner_update" on public.netflex_watch_history
+  for update to authenticated
+  using (user_id = (select auth.uid())::text)
+  with check (user_id = (select auth.uid())::text);
+create policy "history_owner_delete" on public.netflex_watch_history
+  for delete to authenticated using (user_id = (select auth.uid())::text);
 
 -- 6. Create fast lookup indexes
 create index if not exists idx_netflex_watchlist_lookup on public.netflex_watchlist (user_id, profile_id);

@@ -3,11 +3,14 @@ import cors from 'cors';
 import { VIDEO_SOURCES } from '../config/sources.js';
 import { NETFLIX_ARTWORK } from '../config/netflixArtwork.js';
 import { getDanmakuComments, addDanmakuComment } from './danmaku.js';
-import { getCloudItem, setCloudItem } from './cloudStore.js';
+import { handleGoogle, handleLogin, handleProfile, handleRegister, handleSupabase, handleSync } from './accounts.js';
+import { fetchDetail } from './detailSource.js';
+import { proxyImage } from './imageProxy.js';
+import { readBearer } from './session.js';
 
 const api = express();
 api.use(cors());
-api.use(express.json());
+api.use(express.json({ limit: '512kb' }));
 
 // In-memory cache
 const cache = new Map();
@@ -562,7 +565,7 @@ api.get('/api/netflix', async (req, res) => {
     }
   } catch (err) {
     console.error('Netflix API error:', err.message);
-    res.status(500).json({ error: 'Failed to fetch Netflix top 10 data', message: err.message });
+    res.status(500).json({ error: 'Failed to fetch Netflix top 10 data' });
   }
 });
 
@@ -819,30 +822,14 @@ api.get('/api/search', async (req, res) => {
   res.json(resultData);
 });
 
-// 5. Video Details & Episode Parser (with Cache)
+// 5. Video Details & Episode Parser (source id resolved server-side)
 api.get('/api/detail', async (req, res) => {
-  const { sourceUrl, id } = req.query;
-  if (!sourceUrl || !id) {
-    return res.status(400).json({ error: 'sourceUrl and id required' });
-  }
-
-  const cacheKey = `detail_${sourceUrl}_${id}`;
-  const cached = getCache(cacheKey, 1800000); // 30 min cache
-  if (cached) return res.json(cached);
-
-  try {
-    const detailUrl = `${sourceUrl}?ac=detail&ids=${id}`;
-    const resp = await fetch(detailUrl, {
-      headers: { 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)' },
-    });
-    if (!resp.ok) throw new Error(`Source returned ${resp.status}`);
-    const json = await resp.json();
-    const item = (json.list && json.list[0]) || null;
-    if (!item) return res.status(404).json({ error: 'Not found' });
-
-    const playListGroups = parseVodPlayUrl(item.vod_play_url, item.vod_play_from);
-
-    const detailData = {
+  const sourceId = Array.isArray(req.query.sourceId) ? req.query.sourceId[0] : req.query.sourceId;
+  const id = Array.isArray(req.query.id) ? req.query.id[0] : req.query.id;
+  const result = await fetchDetail({
+    sourceId,
+    id,
+    parseItem: (item) => ({
       title: item.vod_name,
       pic: item.vod_pic,
       actor: item.vod_actor || '',
@@ -851,75 +838,25 @@ api.get('/api/detail', async (req, res) => {
       area: item.vod_area || '',
       remarks: item.vod_remarks || '',
       content: item.vod_content || '',
-      groups: playListGroups,
-    };
-
-    setCache(cacheKey, detailData);
-    res.json(detailData);
-  } catch (err) {
-    console.error('Detail error:', err.message);
-    res.status(500).json({ error: err.message });
-  }
+      groups: parseVodPlayUrl(item.vod_play_url, item.vod_play_from),
+    }),
+  });
+  return res.status(result.status).json(result.body);
 });
 
-// Image in-memory buffer cache for instant poster serving
-const imageCache = new Map();
-
-// 6. Anti-hotlinking Image Proxy (specifically handles Douban & TencentEdgeOne CDN)
+// 6. Image proxy. HTTPS + hostname allowlist, image types only, size cap, nosniff.
 api.get('/api/proxy/image', async (req, res) => {
-  let { url } = req.query;
-  if (!url) return res.status(400).send('URL required');
-
-  // Automatically upgrade Douban low-res thumbnails to crystal-clear HD
-  if (typeof url === 'string' && url.includes('doubanio.com')) {
-    url = url
-      .replace('/s_ratio_poster/', '/l_ratio_poster/')
-      .replace('/m_ratio_poster/', '/l_ratio_poster/')
-      .replace('/photo/s/', '/photo/l/')
-      .replace('/photo/m/', '/photo/l/');
-  }
-
-  if (imageCache.has(url)) {
-    const cached = imageCache.get(url);
-    res.setHeader('Content-Type', cached.contentType);
-    res.setHeader('Cache-Control', 'public, max-age=86400');
-    return res.send(cached.buffer);
-  }
-
+  const rawUrl = Array.isArray(req.query.url) ? req.query.url[0] : req.query.url;
   try {
-    const isDouban = url.includes('doubanio.com') || url.includes('douban.com');
-    const referer = isDouban ? 'https://movie.douban.com/' : '';
-
-    const imgResp = await fetch(url, {
-      headers: {
-        Referer: referer,
-        'User-Agent':
-          'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36',
-        Accept: 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
-      },
-    });
-
-    if (!imgResp.ok) {
-      return res.status(imgResp.status).send('Failed to fetch image');
+    const result = await proxyImage(rawUrl);
+    if (result.json) return res.status(result.status).json(result.json);
+    for (const [key, value] of Object.entries(result.headers || {})) {
+      res.setHeader(key, value);
     }
-
-    const contentType = imgResp.headers.get('content-type') || 'image/jpeg';
-    const arrayBuffer = await imgResp.arrayBuffer();
-    const buffer = Buffer.from(arrayBuffer);
-
-    // Cache image buffer
-    imageCache.set(url, { contentType, buffer });
-    // Limit cache size to 300 images
-    if (imageCache.size > 300) {
-      const firstKey = imageCache.keys().next().value;
-      imageCache.delete(firstKey);
-    }
-
-    res.setHeader('Content-Type', contentType);
-    res.setHeader('Cache-Control', 'public, max-age=86400');
-    res.send(buffer);
-  } catch (err) {
-    res.status(500).send(err.message);
+    return res.status(result.status).send(result.body);
+  } catch {
+    console.error('Image proxy failed');
+    return res.status(500).json({ error: 'Failed to fetch image' });
   }
 });
 
@@ -933,8 +870,8 @@ api.get('/api/danmaku', async (req, res) => {
     const list = await getDanmakuComments({ title, episode });
     return res.json({ success: true, count: list.length, data: list });
   } catch (err) {
-    console.error('[API] Danmaku fetch failed:', err);
-    return res.status(500).json({ success: false, error: err.message, data: [] });
+    console.error('[API] Danmaku fetch failed');
+    return res.status(500).json({ success: false, error: 'Failed to fetch comments', data: [] });
   }
 });
 
@@ -947,124 +884,65 @@ api.post('/api/danmaku', (req, res) => {
     const item = addDanmakuComment({ title, episode, text, time, color, mode, size });
     return res.json({ success: true, data: item });
   } catch (err) {
-    return res.status(500).json({ success: false, error: err.message });
+    return res.status(500).json({ success: false, error: 'Failed to save comment' });
   }
 });
 
-// 7. Cloud Auth: Register
+function sendAuth(res, result) {
+  return res.status(result.status).json(result.body);
+}
+
+// 7. Cloud Auth
 api.post('/api/auth/register', async (req, res) => {
-  const { email, username, password, profiles, currentProfileId } = req.body || {};
-  const cleanEmail = (email || '').trim().toLowerCase();
-  if (!cleanEmail || !password) {
-    return res.status(400).json({ success: false, error: 'Email and password required' });
-  }
-  const existing = await getCloudItem('netflex_users', cleanEmail);
-  if (existing) {
-    return res.status(400).json({ success: false, error: 'This email is already registered' });
-  }
-  const user = {
-    id: `user_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-    email: cleanEmail,
-    username: username || cleanEmail.split('@')[0],
-    passwordHash: password,
-    profiles: profiles || [
-      { id: 'profile_main', name: username || 'User', avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&h=150&fit=crop&crop=faces' },
-      { id: 'profile_kids', name: 'Kids', avatar: 'https://images.unsplash.com/photo-1543610892-0b1f7e6d8ac1?w=150&h=150&fit=crop&crop=faces', isKids: true }
-    ],
-    currentProfileId: currentProfileId || 'profile_main',
-    createdAt: Date.now()
-  };
-  await setCloudItem('netflex_users', cleanEmail, user);
-  const safeUser = { ...user };
-  delete safeUser.passwordHash;
-  return res.json({ success: true, user: safeUser });
+  const { email, username, password } = req.body || {};
+  return sendAuth(res, await handleRegister({ email, username, password }));
 });
 
-// 8. Cloud Auth: Login
 api.post('/api/auth/login', async (req, res) => {
   const { account, password } = req.body || {};
-  const cleanAccount = (account || '').trim().toLowerCase();
-  if (!cleanAccount || !password) {
-    return res.status(400).json({ success: false, error: 'Account and password required' });
-  }
-  const record = await getCloudItem('netflex_users', cleanAccount);
-  if (!record) {
-    return res.status(404).json({ success: false, error: 'Account not found. Please register first.' });
-  }
-  if (record.passwordHash !== password) {
-    return res.status(401).json({ success: false, error: 'Password incorrect' });
-  }
-  const safeUser = { ...record };
-  delete safeUser.passwordHash;
-
-  // Fetch user's cloud watchlist and watch history (try email key first, then userId fallback)
-  const profileId = safeUser.currentProfileId || 'profile_main';
-  let cloudData = await getCloudItem('netflex_data', `email:${safeUser.email}_${profileId}`);
-  if (!cloudData) {
-    cloudData = await getCloudItem('netflex_data', `${safeUser.id}_${profileId}`);
-  }
-  cloudData = cloudData || { watchlist: [], history: [] };
-
-  return res.json({
-    success: true,
-    user: safeUser,
-    watchlist: cloudData.watchlist || [],
-    history: cloudData.history || []
-  });
+  return sendAuth(res, await handleLogin({ account, password }));
 });
 
-// 9. Cloud User Sync
+api.post('/api/auth/google', async (req, res) => {
+  const { accessToken, credential } = req.body || {};
+  return sendAuth(res, await handleGoogle({ accessToken, credential }));
+});
+
+api.post('/api/auth/supabase', async (req, res) => {
+  const { accessToken } = req.body || {};
+  return sendAuth(res, await handleSupabase({ accessToken }));
+});
+
+api.post('/api/auth/profile', async (req, res) => {
+  const { profileId } = req.body || {};
+  return sendAuth(res, await handleProfile({ token: readBearer(req.headers), profileId }));
+});
+
+// 8. Cloud User Sync — identity comes from the session token, never from the body.
 api.post('/api/user/sync', async (req, res) => {
-  const { userId, email, profileId, watchlist, history } = req.body || {};
-  if (!userId && !email) {
-    return res.status(400).json({ success: false, error: 'userId or email required' });
-  }
-  const cleanEmail = (email || '').trim().toLowerCase();
-  const pId = profileId || 'profile_main';
-  const primaryKey = cleanEmail ? `email:${cleanEmail}_${pId}` : `${userId}_${pId}`;
-
-  // Get current data
-  let current = await getCloudItem('netflex_data', primaryKey);
-  if (!current && userId) {
-    current = await getCloudItem('netflex_data', `${userId}_${pId}`);
-  }
-  current = current || { watchlist: [], history: [] };
-
-  const updated = {
-    watchlist: Array.isArray(watchlist) ? watchlist : (current.watchlist || []),
-    history: Array.isArray(history) ? history : (current.history || []),
-    updatedAt: Date.now()
-  };
-
-  // Save under both primaryKey and userId key for 100% cross-device compatibility
-  await setCloudItem('netflex_data', primaryKey, updated);
-  if (userId && primaryKey !== `${userId}_${pId}`) {
-    await setCloudItem('netflex_data', `${userId}_${pId}`, updated);
-  }
-
-  return res.json({ success: true, ...updated });
+  const { profileId, watchlist, history } = req.body || {};
+  return sendAuth(
+    res,
+    await handleSync({
+      token: readBearer(req.headers),
+      method: 'POST',
+      profileId,
+      watchlist,
+      history,
+    })
+  );
 });
 
 api.get('/api/user/sync', async (req, res) => {
-  const { userId, email, profileId } = req.query || {};
-  if (!userId && !email) {
-    return res.status(400).json({ success: false, error: 'userId or email required' });
-  }
-  const cleanEmail = (email || '').trim().toLowerCase();
-  const pId = profileId || 'profile_main';
-  const primaryKey = cleanEmail ? `email:${cleanEmail}_${pId}` : `${userId}_${pId}`;
-
-  let cloudData = await getCloudItem('netflex_data', primaryKey);
-  if (!cloudData && userId) {
-    cloudData = await getCloudItem('netflex_data', `${userId}_${pId}`);
-  }
-  cloudData = cloudData || { watchlist: [], history: [] };
-
-  return res.json({
-    success: true,
-    watchlist: cloudData.watchlist || [],
-    history: cloudData.history || []
-  });
+  const profileId = Array.isArray(req.query.profileId) ? req.query.profileId[0] : req.query.profileId;
+  return sendAuth(
+    res,
+    await handleSync({
+      token: readBearer(req.headers),
+      method: 'GET',
+      profileId,
+    })
+  );
 });
 
 export default api;
