@@ -3,6 +3,11 @@
   publish = "dist"
   functions = "netlify/functions"
 
+[[headers]]
+  for = "/*"
+  [headers.values]
+    Cross-Origin-Opener-Policy = "same-origin-allow-popups"
+
 [[redirects]]
   from = "/api/*"
   to = "/.netlify/functions/api/:splat"

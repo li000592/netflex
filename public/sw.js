@@ -1,4 +1,4 @@
-const CACHE_NAME = 'netflex-v4';
+const CACHE_NAME = 'netflex-v5';
 const STATIC_ASSETS = ['/', '/index.html', '/favicon.svg', '/manifest.json'];
 
 // Fast installation & take control immediately
@@ -34,6 +34,11 @@ self.addEventListener('fetch', (event) => {
   const request = event.request;
   const url = new URL(request.url);
 
+  // Only handle http(s) requests (ignore chrome-extension://, data:, blob:, etc.)
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    return;
+  }
+
   // Bypass non-GET requests or streaming media (m3u8, ts, mp4, etc.)
   if (
     request.method !== 'GET' ||
@@ -45,14 +50,15 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 1. Static Assets (JS, CSS, images, fonts) - Stale-While-Revalidate
+  // 1. Static Assets (JS, CSS, images, fonts) - Stale-While-Revalidate (same-origin only)
   if (
-    url.pathname.startsWith('/assets/') ||
-    url.pathname.endsWith('.js') ||
-    url.pathname.endsWith('.css') ||
-    url.pathname.endsWith('.svg') ||
-    url.pathname.endsWith('.png') ||
-    url.pathname.endsWith('.jpg')
+    url.origin === self.location.origin &&
+    (url.pathname.startsWith('/assets/') ||
+      url.pathname.endsWith('.js') ||
+      url.pathname.endsWith('.css') ||
+      url.pathname.endsWith('.svg') ||
+      url.pathname.endsWith('.png') ||
+      url.pathname.endsWith('.jpg'))
   ) {
     event.respondWith(
       caches.open(CACHE_NAME).then(async (cache) => {
@@ -60,7 +66,7 @@ self.addEventListener('fetch', (event) => {
         const fetchPromise = fetch(request)
           .then((networkResponse) => {
             if (networkResponse && networkResponse.status === 200) {
-              cache.put(request, networkResponse.clone());
+              cache.put(request, networkResponse.clone()).catch(() => {});
             }
             return networkResponse;
           })
