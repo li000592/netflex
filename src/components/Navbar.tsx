@@ -18,6 +18,7 @@ import {
   Flame,
   Bell,
   HelpCircle,
+  BookOpen,
 } from 'lucide-react';
 import { NavTab, User, UserProfile } from '../types';
 import { useI18n } from '../i18n';
@@ -75,6 +76,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     { tab: 'anime', label: t('anime'), icon: <PlaySquare className="w-4 h-4 mr-1.5" /> },
     { tab: 'netflix', label: t('tabNetflix'), icon: <Flame className="w-4 h-4 mr-1.5 text-[#E50914]" /> },
     { tab: 'variety', label: t('variety'), icon: <Sparkles className="w-4 h-4 mr-1.5" /> },
+    { tab: 'books', label: t('books'), icon: <BookOpen className="w-4 h-4 mr-1.5 text-emerald-400" /> },
     { tab: 'huakai', label: t('huakai'), icon: <Flower2 className="w-4 h-4 mr-1.5 text-pink-400" /> },
     { tab: 'mylist', label: t('myList'), icon: <Bookmark className="w-4 h-4 mr-1.5" /> },
   ];

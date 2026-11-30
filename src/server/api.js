@@ -7,6 +7,7 @@ import { handleGoogle, handleLogin, handleProfile, handleRegister, handleSupabas
 import { fetchDetail } from './detailSource.js';
 import { proxyImage } from './imageProxy.js';
 import { readBearer } from './session.js';
+import { extractZlibAuth, zlibBookDetail, zlibBookFile, zlibLogin, zlibPopular, zlibSearch } from './zlib.js';
 
 const api = express();
 api.use(cors());
@@ -943,6 +944,63 @@ api.get('/api/user/sync', async (req, res) => {
       profileId,
     })
   );
+});
+
+// 9. Z-Library Book Reading & Search Proxy
+api.post('/api/zlib/login', async (req, res) => {
+  const { email, password, domain } = req.body || {};
+  return sendAuth(res, await zlibLogin({ email, password, domain }));
+});
+
+api.get('/api/zlib/popular', async (req, res) => {
+  const auth = extractZlibAuth(req.headers, req.query);
+  const cacheKey = `zlib_popular_${auth.domain}_${auth.userid ? 'auth' : 'anon'}`;
+  const cached = getCache(cacheKey, 600000);
+  if (cached) return res.json(cached);
+  const result = await zlibPopular(auth);
+  if (result.status === 200) setCache(cacheKey, result.body);
+  return sendAuth(res, result);
+});
+
+api.get('/api/zlib/search', async (req, res) => {
+  const auth = extractZlibAuth(req.headers, req.query);
+  const q = Array.isArray(req.query.q) ? req.query.q[0] : req.query.q;
+  const page = Array.isArray(req.query.page) ? req.query.page[0] : req.query.page;
+  const limit = Array.isArray(req.query.limit) ? req.query.limit[0] : req.query.limit;
+  const extensions = Array.isArray(req.query.extensions) ? req.query.extensions[0] : req.query.extensions;
+  const languages = Array.isArray(req.query.languages) ? req.query.languages[0] : req.query.languages;
+  const order = Array.isArray(req.query.order) ? req.query.order[0] : req.query.order;
+  const result = await zlibSearch({ ...auth, q, page, limit, extensions, languages, order });
+  return sendAuth(res, result);
+});
+
+api.get('/api/zlib/book/:id/:hash', async (req, res) => {
+  const auth = extractZlibAuth(req.headers, req.query);
+  const { id, hash } = req.params;
+  const cacheKey = `zlib_book_${id}_${hash}`;
+  const cached = getCache(cacheKey, 600000);
+  if (cached) return res.json(cached);
+  const result = await zlibBookDetail({ ...auth, id, hash });
+  if (result.status === 200) setCache(cacheKey, result.body);
+  return sendAuth(res, result);
+});
+
+api.get('/api/zlib/file/:id/:hash', async (req, res) => {
+  const auth = extractZlibAuth(req.headers, req.query);
+  const { id, hash } = req.params;
+  const isDownload = req.query.download === '1' || req.query.download === 'true';
+  const result = await zlibBookFile({ ...auth, id, hash });
+  if (result.buffer) {
+    res.setHeader('Content-Type', result.contentType);
+    const encodedName = encodeURIComponent(result.filename);
+    res.setHeader(
+      'Content-Disposition',
+      `${isDownload ? 'attachment' : 'inline'}; filename*=UTF-8''${encodedName}`
+    );
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.send(result.buffer);
+  }
+  return res.status(result.status).json(result.json || { success: false, error: 'Failed to load book file' });
 });
 
 export default api;

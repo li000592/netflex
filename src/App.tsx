@@ -38,6 +38,7 @@ import { getSupabase } from './services/supabase';
 const SearchPage = lazy(() => import('./components/SearchPage').then((m) => ({ default: m.SearchPage })));
 const MyListPage = lazy(() => import('./components/MyListPage').then((m) => ({ default: m.MyListPage })));
 const HuakaiPage = lazy(() => import('./components/HuakaiPage').then((m) => ({ default: m.HuakaiPage })));
+const BooksPage = lazy(() => import('./components/BooksPage').then((m) => ({ default: m.BooksPage })));
 const NetflixPage = lazy(() => import('./components/NetflixPage').then((m) => ({ default: m.NetflixPage })));
 const AnimePage = lazy(() => import('./components/AnimePage').then((m) => ({ default: m.AnimePage })));
 const InfiniteCatalogView = lazy(() =>
@@ -681,6 +682,8 @@ export const App: React.FC = () => {
             watchlistIds={watchlistIds}
             onToggleFavorite={handleToggleFavorite}
           />
+        ) : currentTab === 'books' ? (
+          <BooksPage />
         ) : currentTab === 'variety' ? (
           /* Variety Shows Tab with Infinite Scroll Catalog */
           <InfiniteCatalogView

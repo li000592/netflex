@@ -35,6 +35,8 @@ export function hostAllowed(hostname) {
   if (host.includes(':') || /^\d+\.\d+\.\d+\.\d+$/.test(host)) return false;
   if (host === 'douban.com' || host.endsWith('.douban.com')) return true;
   if (host === 'doubanio.com' || host.endsWith('.doubanio.com')) return true;
+  if (host === 'cdn-zlib.sk' || host.endsWith('.cdn-zlib.sk')) return true;
+  if (host === 'z-lib.gd' || host.endsWith('.z-lib.gd')) return true;
   return SOURCE_HOSTS.has(host);
 }
 

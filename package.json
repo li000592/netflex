@@ -15,6 +15,7 @@
     "@netlify/blobs": "^11.1.12",
     "@supabase/supabase-js": "^2.119.0",
     "cors": "^2.8.5",
+    "epubjs": "^0.3.93",
     "express": "^4.21.2",
     "hls.js": "^1.5.18",
     "lucide-react": "^0.475.0",

@@ -132,5 +132,48 @@ export interface User {
   currentProfileId: string;
 }
 
-export type NavTab = 'home' | 'netflix' | 'movies' | 'tv' | 'anime' | 'variety' | 'huakai' | 'mylist' | 'search';
+export type NavTab = 'home' | 'netflix' | 'movies' | 'tv' | 'anime' | 'variety' | 'huakai' | 'books' | 'mylist' | 'search';
+
+export interface ZlibBook {
+  id: string;
+  hash: string;
+  title: string;
+  author: string;
+  cover: string;
+  year?: string;
+  publisher?: string;
+  language?: string;
+  extension?: string;
+  filesizeString?: string;
+  filesize?: number;
+  pages?: number;
+  isbn?: string;
+  description?: string;
+  rating?: string | number;
+  url?: string;
+}
+
+export interface ZlibSession {
+  domain: string;
+  userid: string;
+  userkey: string;
+  email?: string;
+  name?: string;
+  downloadsToday?: number;
+  downloadsLimit?: number;
+}
+
+export interface BookReadingProgress {
+  id: string;
+  hash: string;
+  title: string;
+  author: string;
+  cover: string;
+  extension?: string;
+  cfi?: string; // EPUB CFI location
+  scrollRatio?: number; // TXT scroll percentage (0-1)
+  percentage?: number; // 0-100
+  chapterLabel?: string;
+  updatedAt: number;
+}
 
