@@ -1,3 +1,4 @@
+import { connectLambda } from '@netlify/blobs';
 import { VIDEO_SOURCES } from '../../src/config/sources.js';
 import { NETFLIX_ARTWORK } from '../../src/config/netflixArtwork.js';
 import { getDanmakuComments, addDanmakuComment } from '../../src/server/danmaku.js';
@@ -126,6 +127,11 @@ function hasValidCover(cover) {
 }
 
 export async function handler(event) {
+  try {
+    connectLambda(event);
+  } catch {
+    // Ignore when event.blobs is not present (e.g. local non-Netlify runtime)
+  }
   const path = event.path.replace(/^\/\.netlify\/functions\/api/, '').replace(/^\/api/, '');
   const params = event.queryStringParameters || {};
 
