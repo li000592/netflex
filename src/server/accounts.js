@@ -426,11 +426,29 @@ async function requireUser(token) {
   if (!session) {
     return { error: { status: 401, body: { success: false, error: 'Unauthorized', code: 'unauthorized' } } };
   }
-  const record = await getCloudItem('netflex_users', session.email);
-  if (!record || record.id !== session.sub || String(record.email).toLowerCase() !== session.email) {
-    return { error: { status: 401, body: { success: false, error: 'Unauthorized', code: 'unauthorized' } } };
+  let record = await getCloudItem('netflex_users', session.email);
+  if (!record) {
+    const row = await lookupSupabaseAccount('email', session.email);
+    if (row) record = recordFromSupabaseRow(row);
   }
-  return { record };
+  if (record) {
+    if (record.id !== session.sub || String(record.email).toLowerCase() !== session.email) {
+      return { error: { status: 401, body: { success: false, error: 'Unauthorized', code: 'unauthorized' } } };
+    }
+    return { record };
+  }
+  // Session token is cryptographically verified (HMAC-SHA256). If the user blob
+  // has not yet propagated across eventual-consistency edge caches, allow sync
+  // using the verified session identity so newly logged-in users aren't kicked out.
+  return {
+    record: {
+      id: session.sub,
+      email: session.email,
+      username: session.email.split('@')[0],
+      profiles: defaultProfiles(session.email.split('@')[0]),
+      currentProfileId: 'profile_main',
+    },
+  };
 }
 
 export async function handleSync({ token, method, profileId, watchlist, history }) {
