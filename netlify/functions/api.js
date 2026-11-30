@@ -127,11 +127,10 @@ function hasValidCover(cover) {
 }
 
 export async function handler(event) {
-  let connectErr = null;
   try {
     connectLambda(event);
-  } catch (e) {
-    connectErr = e?.message || String(e);
+  } catch {
+    // Ignore when event.blobs is not present (e.g. local non-Netlify runtime)
   }
   const path = event.path.replace(/^\/\.netlify\/functions\/api/, '').replace(/^\/api/, '');
   const params = event.queryStringParameters || {};
@@ -142,32 +141,6 @@ export async function handler(event) {
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     'Content-Type': 'application/json',
   };
-
-  if (path === '/health') {
-    let writeErr = null;
-    let readVal = null;
-    try {
-      const { getStore } = await import('@netlify/blobs');
-      const store = getStore({ name: 'netflex_users', consistency: 'strong' });
-      await store.setJSON('_health_check', { ok: true, ts: Date.now() });
-      readVal = await store.get('_health_check', { type: 'json' });
-    } catch (e) {
-      writeErr = e?.message || String(e);
-    }
-    return {
-      statusCode: 200,
-      headers,
-      body: JSON.stringify({
-        ok: true,
-        hasBlobsEvent: Boolean(event.blobs),
-        hasSiteId: Boolean(event.headers?.['x-nf-site-id']),
-        hasDeployId: Boolean(event.headers?.['x-nf-deploy-id']),
-        connectErr,
-        writeErr,
-        readOk: Boolean(readVal?.ok),
-      }),
-    };
-  }
 
   if (event.httpMethod === 'OPTIONS') {
     return { statusCode: 200, headers, body: '' };

@@ -10,13 +10,9 @@ import path from 'path';
  */
 function getNetlifyBlobStore(name) {
   try {
-    return getStore({ name, consistency: 'strong' });
+    return getStore(name);
   } catch {
-    try {
-      return getStore(name);
-    } catch {
-      return null;
-    }
+    return null;
   }
 }
 
