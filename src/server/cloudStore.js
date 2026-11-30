@@ -8,11 +8,15 @@ import path from 'path';
  * isolate had already written the blob. Reads go to Blobs with strong
  * consistency, or to the local file fallback when Blobs is not configured.
  */
-function getNetlifyBlobStore(name) {
+function getNetlifyBlobStore(name, strong = true) {
   try {
-    return getStore(name);
+    return strong ? getStore({ name, consistency: 'strong' }) : getStore(name);
   } catch {
-    return null;
+    try {
+      return getStore(name);
+    } catch {
+      return null;
+    }
   }
 }
 
@@ -43,12 +47,23 @@ function writeLocal(storeName, key, value) {
 }
 
 export async function getCloudItem(storeName, key) {
-  const store = getNetlifyBlobStore(storeName);
+  const store = getNetlifyBlobStore(storeName, true);
   if (store) {
     try {
       const data = await store.get(key, { type: 'json' });
       return data === undefined ? null : data;
-    } catch {
+    } catch (err) {
+      if (err?.name === 'BlobsConsistencyError') {
+        try {
+          const fallbackStore = getNetlifyBlobStore(storeName, false);
+          if (fallbackStore) {
+            const data = await fallbackStore.get(key, { type: 'json' });
+            return data === undefined ? null : data;
+          }
+        } catch {
+          // ignore
+        }
+      }
       // Blobs is not actually available in this process (local dev).
     }
   }

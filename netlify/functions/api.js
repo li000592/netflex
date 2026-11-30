@@ -1,4 +1,3 @@
-import { connectLambda } from '@netlify/blobs';
 import { VIDEO_SOURCES } from '../../src/config/sources.js';
 import { NETFLIX_ARTWORK } from '../../src/config/netflixArtwork.js';
 import { getDanmakuComments, addDanmakuComment } from '../../src/server/danmaku.js';
@@ -6,6 +5,7 @@ import { handleGoogle, handleLogin, handleProfile, handleRegister, handleSupabas
 import { fetchDetail } from '../../src/server/detailSource.js';
 import { proxyImage } from '../../src/server/imageProxy.js';
 import { readBearer } from '../../src/server/session.js';
+import { extractZlibAuth, zlibBookDetail, zlibBookFile, zlibLogin, zlibPopular, zlibSearch } from '../../src/server/zlib.js';
 
 // Serverless in-memory cache
 const cache = new Map();
@@ -126,12 +126,7 @@ function hasValidCover(cover) {
   return /^https?:\/\//i.test(trimmed) || trimmed.startsWith('/api/proxy/image');
 }
 
-export async function handler(event) {
-  try {
-    connectLambda(event);
-  } catch {
-    // Ignore when event.blobs is not present (e.g. local non-Netlify runtime)
-  }
+async function handleEvent(event) {
   const path = event.path.replace(/^\/\.netlify\/functions\/api/, '').replace(/^\/api/, '');
   const params = event.queryStringParameters || {};
 
@@ -947,6 +942,51 @@ export async function handler(event) {
       return json(await handleSync({ token, method: 'GET', profileId: params.profileId }));
     }
 
+    // 9. Z-Library Book Reading & Search Proxy
+    if (path === '/zlib/login' && event.httpMethod === 'POST') {
+      let bodyObj = {};
+      try { bodyObj = JSON.parse(event.body || '{}'); } catch { bodyObj = {}; }
+      return json(await zlibLogin(bodyObj));
+    }
+
+    if (path === '/zlib/popular') {
+      const auth = extractZlibAuth(event.headers, params);
+      return json(await zlibPopular(auth));
+    }
+
+    if (path === '/zlib/search') {
+      const auth = extractZlibAuth(event.headers, params);
+      return json(await zlibSearch({ ...auth, ...params }));
+    }
+
+    if (path.startsWith('/zlib/book/')) {
+      const [, , , id, hash] = path.split('/');
+      const auth = extractZlibAuth(event.headers, params);
+      return json(await zlibBookDetail({ ...auth, id, hash }));
+    }
+
+    if (path.startsWith('/zlib/file/')) {
+      const [, , , id, hash] = path.split('/');
+      const auth = extractZlibAuth(event.headers, params);
+      const isDownload = params.download === '1' || params.download === 'true';
+      const result = await zlibBookFile({ ...auth, id, hash });
+      if (result.buffer) {
+        const encodedName = encodeURIComponent(result.filename);
+        return {
+          statusCode: 200,
+          headers: {
+            'Access-Control-Allow-Origin': '*',
+            'Content-Type': result.contentType,
+            'Content-Disposition': `${isDownload ? 'attachment' : 'inline'}; filename*=UTF-8''${encodedName}`,
+            'X-Content-Type-Options': 'nosniff',
+          },
+          isBase64Encoded: true,
+          body: result.buffer.toString('base64'),
+        };
+      }
+      return { statusCode: result.status, headers, body: JSON.stringify(result.json || { error: 'Failed to load book file' }) };
+    }
+
     return { statusCode: 404, headers, body: JSON.stringify({ error: 'Not found' }) };
   } catch {
     console.error('API error');
@@ -956,4 +996,31 @@ export async function handler(event) {
       body: JSON.stringify({ error: 'Internal server error' }),
     };
   }
+}
+
+export default async function (req) {
+  const url = new URL(req.url);
+  const body =
+    req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS'
+      ? await req.text()
+      : '';
+  const event = {
+    path: url.pathname,
+    httpMethod: req.method,
+    headers: Object.fromEntries(req.headers.entries()),
+    queryStringParameters: Object.fromEntries(url.searchParams.entries()),
+    body,
+  };
+  const result = await handleEvent(event);
+  if (result.isBase64Encoded) {
+    const buf = Buffer.from(result.body || '', 'base64');
+    return new Response(buf, {
+      status: result.statusCode || 200,
+      headers: result.headers,
+    });
+  }
+  return new Response(result.body ?? '', {
+    status: result.statusCode || 200,
+    headers: result.headers,
+  });
 }
