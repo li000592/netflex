@@ -3,6 +3,7 @@ const DEFAULT_ZLIB_DOMAIN = process.env.ZLIB_DOMAIN || 'https://zh.z-lib.gd';
 const FALLBACK_DOMAINS = [
   'https://zh.z-lib.gd',
   'https://z-lib.gd',
+  'https://z-library.ec',
   'https://z-library.sk',
   'https://1lib.sk',
 ];
@@ -68,6 +69,8 @@ async function zlibJsonFetch(domain, path, { method = 'GET', body, userid, userk
   const cookie = buildCookieHeader(userid, userkey);
   if (cookie) {
     headers.Cookie = cookie;
+    headers['remix-userid'] = userid;
+    headers['remix-userkey'] = userkey;
   }
   if (body && method === 'POST') {
     headers['Content-Type'] = 'application/x-www-form-urlencoded';
@@ -169,6 +172,42 @@ export async function zlibLogin({ email, password, domain }) {
     };
   } catch (err) {
     return { status: 502, body: { success: false, error: err.message || 'Z-Library connection failed' } };
+  }
+}
+
+export async function zlibProfile({ domain, userid, userkey }) {
+  if (!userid || !userkey) {
+    return { status: 401, body: { success: false, error: 'userid and userkey are required' } };
+  }
+  const targetDomain = sanitizeZlibDomain(domain);
+  try {
+    const { json, domain: usedDomain } = await zlibFetchWithFallback(targetDomain, '/eapi/user/profile', {
+      userid,
+      userkey,
+    });
+    if (!json || json.success !== 1 || !json.user) {
+      return {
+        status: 401,
+        body: { success: false, error: json?.error || 'Cookie 无效或已过期，请重新获取 remix_userid 与 remix_userkey' },
+      };
+    }
+    return {
+      status: 200,
+      body: {
+        success: true,
+        domain: usedDomain,
+        user: {
+          id: String(json.user.id || userid),
+          email: json.user.email || '',
+          name: json.user.name || json.user.email || `User #${userid}`,
+          remix_userkey: userkey,
+          downloads_today: Number(json.user.downloads_today || 0),
+          downloads_limit: Number(json.user.downloads_limit || 10),
+        },
+      },
+    };
+  } catch (err) {
+    return { status: 502, body: { success: false, error: err.message || 'Z-Library profile check failed' } };
   }
 }
 

@@ -5,7 +5,7 @@ import { handleGoogle, handleLogin, handleProfile, handleRegister, handleSupabas
 import { fetchDetail } from '../../src/server/detailSource.js';
 import { proxyImage } from '../../src/server/imageProxy.js';
 import { readBearer } from '../../src/server/session.js';
-import { extractZlibAuth, zlibBookDetail, zlibBookFile, zlibLogin, zlibPopular, zlibSearch } from '../../src/server/zlib.js';
+import { extractZlibAuth, zlibBookDetail, zlibBookFile, zlibLogin, zlibPopular, zlibProfile, zlibSearch } from '../../src/server/zlib.js';
 
 // Serverless in-memory cache
 const cache = new Map();
@@ -947,6 +947,11 @@ async function handleEvent(event) {
       let bodyObj = {};
       try { bodyObj = JSON.parse(event.body || '{}'); } catch { bodyObj = {}; }
       return json(await zlibLogin(bodyObj));
+    }
+
+    if (path === '/zlib/profile') {
+      const auth = extractZlibAuth(event.headers, params);
+      return json(await zlibProfile(auth));
     }
 
     if (path === '/zlib/popular') {

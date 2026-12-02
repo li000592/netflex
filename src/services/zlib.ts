@@ -71,6 +71,36 @@ export async function loginZlib(email: string, password: string, domain?: string
   return session;
 }
 
+export async function verifyZlibCookie(
+  userid: string,
+  userkey: string,
+  domain?: string
+): Promise<ZlibSession> {
+  const candidate: ZlibSession = {
+    domain: domain || DEFAULT_ZLIB_DOMAIN,
+    userid: userid.trim(),
+    userkey: userkey.trim(),
+  };
+  const res = await fetch('/api/zlib/profile', {
+    headers: buildAuthHeaders(candidate),
+  });
+  const data = await res.json();
+  if (!res.ok || !data.success || !data.user) {
+    throw new Error(data.error || 'Cookie 验证失败，请检查 remix_userid 与 remix_userkey');
+  }
+  const session: ZlibSession = {
+    domain: data.domain || candidate.domain,
+    userid: data.user.id || candidate.userid,
+    userkey: candidate.userkey,
+    email: data.user.email,
+    name: data.user.name,
+    downloadsToday: data.user.downloads_today,
+    downloadsLimit: data.user.downloads_limit,
+  };
+  saveZlibSession(session);
+  return session;
+}
+
 export async function fetchZlibPopular(session?: ZlibSession | null): Promise<{ books: ZlibBook[]; domain: string }> {
   const res = await fetch('/api/zlib/popular', {
     headers: buildAuthHeaders(session),

@@ -212,7 +212,13 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
 
               <div className="flex flex-wrap items-center gap-3">
                 <button
-                  onClick={() => onRead(active)}
+                  onClick={() => {
+                    if (!session?.userid || !session?.userkey) {
+                      onRequireAuth();
+                      return;
+                    }
+                    onRead(active);
+                  }}
                   className="flex items-center space-x-2 px-5 py-2.5 rounded-lg bg-white hover:bg-gray-200 text-black font-bold text-sm transition-colors"
                 >
                   <BookOpen className="w-4 h-4" />

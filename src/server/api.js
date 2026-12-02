@@ -7,7 +7,7 @@ import { handleGoogle, handleLogin, handleProfile, handleRegister, handleSupabas
 import { fetchDetail } from './detailSource.js';
 import { proxyImage } from './imageProxy.js';
 import { readBearer } from './session.js';
-import { extractZlibAuth, zlibBookDetail, zlibBookFile, zlibLogin, zlibPopular, zlibSearch } from './zlib.js';
+import { extractZlibAuth, zlibBookDetail, zlibBookFile, zlibLogin, zlibPopular, zlibProfile, zlibSearch } from './zlib.js';
 
 const api = express();
 api.use(cors());
@@ -950,6 +950,11 @@ api.get('/api/user/sync', async (req, res) => {
 api.post('/api/zlib/login', async (req, res) => {
   const { email, password, domain } = req.body || {};
   return sendAuth(res, await zlibLogin({ email, password, domain }));
+});
+
+api.get('/api/zlib/profile', async (req, res) => {
+  const auth = extractZlibAuth(req.headers, req.query);
+  return sendAuth(res, await zlibProfile(auth));
 });
 
 api.get('/api/zlib/popular', async (req, res) => {

@@ -23,6 +23,7 @@ import {
   saveZlibSession,
   searchZlibBooks,
   toggleBookshelf,
+  verifyZlibCookie,
 } from '../services/zlib';
 import { BookDetailModal } from './BookDetailModal';
 import { BookReaderModal } from './BookReaderModal';
@@ -132,6 +133,11 @@ export const BooksPage: React.FC = () => {
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isLoggedIn && searchQuery.trim()) {
+      setAuthError(null);
+      setAuthModalOpen(true);
+      return;
+    }
     executeSearch(searchQuery, 1, formatFilter, langFilter, false);
   };
 
@@ -149,13 +155,7 @@ export const BooksPage: React.FC = () => {
         if (!useridInput.trim() || !userkeyInput.trim()) {
           throw new Error('请填写 remix_userid 和 remix_userkey');
         }
-        const nextSession: ZlibSession = {
-          domain: domainInput.trim() || 'https://zh.z-lib.gd',
-          userid: useridInput.trim(),
-          userkey: userkeyInput.trim(),
-          name: `User #${useridInput.trim()}`,
-        };
-        saveZlibSession(nextSession);
+        const nextSession = await verifyZlibCookie(useridInput, userkeyInput, domainInput);
         setSession(nextSession);
         setAuthModalOpen(false);
       }
@@ -343,7 +343,11 @@ export const BooksPage: React.FC = () => {
             {readingProgress.map((item) => (
               <div
                 key={item.id}
-                onClick={() =>
+                onClick={() => {
+                  if (!isLoggedIn) {
+                    setAuthModalOpen(true);
+                    return;
+                  }
                   setReadingBook({
                     id: item.id,
                     hash: item.hash,
@@ -351,8 +355,8 @@ export const BooksPage: React.FC = () => {
                     author: item.author,
                     cover: item.cover,
                     extension: item.extension,
-                  })
-                }
+                  });
+                }}
                 className="w-32 sm:w-36 flex-shrink-0 cursor-pointer group"
               >
                 <div className="relative aspect-[2/3] rounded-xl overflow-hidden bg-[#222] border border-white/10 group-hover:border-white/40 transition-all">
@@ -605,6 +609,22 @@ export const BooksPage: React.FC = () => {
                   placeholder="https://zh.z-lib.gd"
                   className="w-full px-3.5 py-2.5 rounded-xl bg-[#222] border border-white/10 text-white text-sm focus:outline-none focus:border-[#E50914]"
                 />
+                <div className="flex flex-wrap gap-1.5 mt-1.5">
+                  {['https://zh.z-lib.gd', 'https://z-lib.gd', 'https://z-library.ec'].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setDomainInput(preset)}
+                      className={`px-2 py-0.5 rounded text-[10px] border transition-colors ${
+                        domainInput === preset
+                          ? 'bg-[#E50914]/20 border-[#E50914]/60 text-white'
+                          : 'bg-white/5 border-white/10 text-gray-400 hover:text-white'
+                      }`}
+                    >
+                      {preset.replace('https://', '')}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               {authMode === 'password' ? (
@@ -656,13 +676,32 @@ export const BooksPage: React.FC = () => {
                       className="w-full px-3.5 py-2.5 rounded-xl bg-[#222] border border-white/10 text-white text-sm focus:outline-none focus:border-[#E50914]"
                     />
                   </div>
+                  <p className="text-[11px] text-gray-400 leading-relaxed bg-white/5 border border-white/10 rounded-lg p-2.5">
+                    获取方式：在浏览器登录 Z-Library（如 <span className="text-gray-200">zh.z-lib.gd</span> 或 <span className="text-gray-200">z-library.ec</span>），按 <span className="text-gray-200 font-mono">F12 → Application → Cookies</span> 复制 <span className="text-gray-200 font-mono">remix_userid</span> 与 <span className="text-gray-200 font-mono">remix_userkey</span>。
+                  </p>
                 </>
               )}
 
               {authError && (
-                <p className="text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2">
-                  {authError}
-                </p>
+                <div className="text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2 space-y-1.5">
+                  <p>{authError}</p>
+                  {authMode === 'password' && (
+                    <p className="text-[11px] text-gray-300">
+                      提示：若你使用 Google 快捷登录过 Z-Library，或账号未设置独立密码，可切换上方{' '}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAuthMode('cookie');
+                          setAuthError(null);
+                        }}
+                        className="text-[#ff6b6b] underline font-semibold"
+                      >
+                        Cookie (userid / key)
+                      </button>{' '}
+                      模式直接连接。
+                    </p>
+                  )}
+                </div>
               )}
 
               <button
