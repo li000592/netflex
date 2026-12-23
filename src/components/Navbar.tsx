@@ -213,7 +213,8 @@ export const Navbar: React.FC<NavbarProps> = ({
               <button
                 onClick={() => setBellDropdownOpen(!bellDropdownOpen)}
                 className="p-1.5 text-gray-200 hover:text-white transition-colors relative cursor-pointer"
-                title="最新动态与追番通知"
+                title={t('notificationsTitle')}
+                aria-label={t('notificationsTitle')}
               >
                 <Bell className="w-5 h-5" />
                 <span className="absolute top-1 right-1 w-2 h-2 bg-[#E50914] rounded-full ring-2 ring-[#141414]" />
@@ -228,9 +229,11 @@ export const Navbar: React.FC<NavbarProps> = ({
                   <div className="absolute right-0 mt-3 w-72 sm:w-80 bg-[#141414]/95 border border-white/15 rounded-[4px] shadow-2xl py-2 z-40 backdrop-blur-xl animate-in fade-in zoom-in-95 duration-150">
                     <div className="px-4 py-2 border-b border-white/10 flex items-center justify-between">
                       <span className="text-xs font-bold text-white uppercase tracking-wider">
-                        最新通知 & 放送
+                        {t('notificationsHeader')}
                       </span>
-                      <span className="text-[10px] text-[#E50914] font-semibold">今日更新</span>
+                      <span className="text-[10px] text-[#E50914] font-semibold">
+                        {t('notificationsUpdatedToday')}
+                      </span>
                     </div>
                     <div className="p-3 text-xs text-gray-300 space-y-2.5">
                       <div
@@ -242,9 +245,9 @@ export const Navbar: React.FC<NavbarProps> = ({
                       >
                         <span className="text-base flex-shrink-0">🌸</span>
                         <div>
-                          <p className="text-white font-semibold">今日新番已上线</p>
+                          <p className="text-white font-semibold">{t('notifAnimeTitle')}</p>
                           <p className="text-[11px] text-gray-400 mt-0.5">
-                            点击前往动漫排期表，查看今日放送与B站弹幕源
+                            {t('notifAnimeDesc')}
                           </p>
                         </div>
                       </div>
@@ -257,9 +260,9 @@ export const Navbar: React.FC<NavbarProps> = ({
                       >
                         <span className="text-base flex-shrink-0">📥</span>
                         <div>
-                          <p className="text-white font-semibold">离线下载功能就绪</p>
+                          <p className="text-white font-semibold">{t('notifOfflineTitle')}</p>
                           <p className="text-[11px] text-gray-400 mt-0.5">
-                            支持将剧集与新番缓存到本地，离线随心看
+                            {t('notifOfflineDesc')}
                           </p>
                         </div>
                       </div>

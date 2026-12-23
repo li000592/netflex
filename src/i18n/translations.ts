@@ -372,6 +372,15 @@ export const translations = {
     catCardNetflixDesc: 'Top-rated Western series and worldwide blockbusters',
     catCardChineseTv: '📺 Chinese Classic Series',
     catCardChineseTvDesc: 'Enduring national favorites and nostalgic dramas',
+
+    // Notifications Bell
+    notificationsTitle: 'Latest Updates & Anime Alerts',
+    notificationsHeader: 'Notifications & Schedule',
+    notificationsUpdatedToday: 'Updated Today',
+    notifAnimeTitle: 'New Anime Episodes Live',
+    notifAnimeDesc: 'Open the anime schedule to view today’s broadcasts and Bilibili danmaku sources',
+    notifOfflineTitle: 'Offline Downloads Ready',
+    notifOfflineDesc: 'Cache shows and anime locally to watch offline anytime',
   },
   zh: {
     // Navigation
@@ -744,6 +753,15 @@ export const translations = {
     catCardNetflixDesc: '欧美高分剧集与全球热播榜',
     catCardChineseTv: '📺 华语经典电视剧集',
     catCardChineseTvDesc: '百看不厌的国民经典佳作',
+
+    // Notifications Bell
+    notificationsTitle: '最新动态与追番通知',
+    notificationsHeader: '最新通知 & 放送',
+    notificationsUpdatedToday: '今日更新',
+    notifAnimeTitle: '今日新番已上线',
+    notifAnimeDesc: '点击前往动漫排期表，查看今日放送与B站弹幕源',
+    notifOfflineTitle: '离线下载功能就绪',
+    notifOfflineDesc: '支持将剧集与新番缓存到本地，离线随心看',
   },
 };
 
